@@ -6,7 +6,7 @@ import LiveOverlay from './LiveOverlay';
 
 export default function Stage() {
     const { state } = useApp();
-    const { videoRef, cameraStatus, facingMode, cameraOn } = useCamera(true);
+    const { videoRef, cameraStatus, facingMode, cameraOn, cameraDevices, activeCameraId, selectCamera } = useCamera(true);
     const viewfinderRef = useRef<HTMLDivElement>(null);
     const flashRef = useRef<HTMLDivElement>(null);
     const flashAnimation = useRef<Animation | null>(null);
@@ -48,7 +48,7 @@ export default function Stage() {
         const caps = track?.getCapabilities?.() as (MediaTrackCapabilities & { focusMode?: string[]; pointsOfInterest?: unknown }) | undefined;
         const constraints = navigator.mediaDevices?.getSupportedConstraints?.() as (MediaTrackSupportedConstraints & { pointsOfInterest?: boolean }) | undefined;
         setFocusSupported(!!showVideo && !!track && !!(caps?.pointsOfInterest || constraints?.pointsOfInterest) && !!caps?.focusMode?.includes('single-shot'));
-    }, [facingMode, cameraStatus, cameraOn]);
+    }, [facingMode, cameraStatus, cameraOn, activeCameraId]);
 
     useEffect(() => {
         const stopFly = () => {
@@ -130,7 +130,7 @@ export default function Stage() {
         return a && b ? Math.hypot(a.x-b.x,a.y-b.y) : 0;
     };
     const pointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-        if (!showVideo || e.button !== 0 || points.current.size >= 2 || (e.target as HTMLElement).closest('button')) return;
+        if (!showVideo || e.button !== 0 || points.current.size >= 2 || (e.target as HTMLElement).closest('button,select,option')) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         points.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
         if (points.current.size === 1) gesture.current = {distance:0,zoom:zoomRef.current,pinched:false,x:e.clientX,y:e.clientY,time:performance.now()};
@@ -210,6 +210,16 @@ export default function Stage() {
 
                     <div ref={flashRef} className="camera-flash" aria-hidden="true" />
                     {showVideo && focus && <span className="camera-focus-ring" aria-label="กำลังโฟกัส" style={{left:focus.x,top:focus.y}} />}
+                    {cameraOn && cameraDevices.length > 1 && <select
+                        className="camera-lens-select"
+                        aria-label="เลือกเลนส์กล้อง"
+                        title="เลือกกล้องที่อุปกรณ์เปิดให้ใช้งาน"
+                        value={activeCameraId ?? ''}
+                        disabled={cameraStatus === 'starting' || state.activeModal !== 'none' || !!state.importProgress || !!state.downloadProgress}
+                        onChange={e => selectCamera(e.target.value)}>
+                        {!cameraDevices.some(d => d.id === activeCameraId) && <option value="" disabled>เลือกกล้อง</option>}
+                        {cameraDevices.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}
+                    </select>}
                     {showVideo && <button className="camera-zoom-indicator" type="button" aria-label={`ซูม ${zoom.toFixed(1)} เท่า · แตะเพื่อเปลี่ยนระดับ`} title="เปลี่ยนระดับซูม" onClick={cycleZoom}>{zoom.toFixed(1)}×</button>}
 
                 </div>

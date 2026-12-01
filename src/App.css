@@ -1157,3 +1157,10 @@ button { touch-action: manipulation; }
    It lives outside the clipped preview; no pointer events or original re-decode. */
 .preview-download-flight { position:fixed; z-index:1001; pointer-events:none; transform-origin:center; border-radius:10px; box-shadow:0 8px 24px #0006; will-change:transform,opacity; }
 .preview-canvas-container[data-download-flight="active"] .preview-track { visibility:hidden; }
+
+/* Explicit camera inputs are separate from the existing digital zoom control. */
+.camera-lens-select { position:absolute; bottom:8px; left:8px; z-index:6; max-width:calc(50% - 32px); min-height:28px; padding:3px 5px; border:1px solid #ffffff38; border-radius:12px; background:#101010cc; color:#fff; font-size:11px; text-overflow:ellipsis; touch-action:manipulation; }
+.camera-lens-select option { background:#202124; color:#fff; }
+.camera-lens-select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.camera-lens-select:disabled { opacity:.55; }
+.overlay-font-preview { display:block; width:100%; box-sizing:border-box; border-radius:10px; padding:12px; background:#343638; color:#fff; line-height:1.45; text-align:right; overflow-wrap:anywhere; }

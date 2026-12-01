@@ -70,6 +70,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MediaStorePlugin.class);
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(DeviceFeedbackPlugin.class);
+        registerPlugin(OverlayFontsPlugin.class);
         registerPlugin(PhotoStoragePlugin.class);
         registerPlugin(SharedImagesPlugin.class);
         super.onCreate(savedInstanceState);

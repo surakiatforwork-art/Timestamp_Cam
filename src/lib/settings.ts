@@ -17,6 +17,8 @@ export const PRESET_SIZES: PresetSize[] = [
 ];
 
 export const DEFAULT_SETTINGS: Settings = {
+    cameraDeviceId: null,
+    cameraFacingMode: 'environment',
     globalTimeMode: 'now',
     globalCustomTime: new Date().toISOString(),
     timestampFormat: 'sample-overlay',
@@ -59,7 +61,7 @@ export function loadSettings(): Settings {
         const saved = localStorage.getItem(SETTINGS_KEY);
         if (saved) {
             const parsed = JSON.parse(saved);
-            return { ...DEFAULT_SETTINGS, ...parsed, globalTimeMode: 'now', locationMode: parsed.locationMode ?? (parsed.latitude != null && parsed.longitude != null ? 'manual' : 'gps') };
+            return { ...DEFAULT_SETTINGS, ...parsed, cameraDeviceId: typeof parsed.cameraDeviceId === 'string' && parsed.cameraDeviceId.length <= 512 ? parsed.cameraDeviceId : null, cameraFacingMode: parsed.cameraFacingMode === 'user' ? 'user' : 'environment', globalTimeMode: 'now', locationMode: parsed.locationMode ?? (parsed.latitude != null && parsed.longitude != null ? 'manual' : 'gps') };
         }
     } catch (e) {
         console.error('Failed to load settings:', e);

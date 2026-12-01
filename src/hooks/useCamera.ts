@@ -2,6 +2,7 @@ import { useRef, useEffect, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
 import { log } from '../lib/logger';
 import { Camera } from '@capacitor/camera';
+import { cameraFacing, listCameraInputs } from '../lib/cameraInputs';
 
 export function useCamera(controller = false) {
     const { state, dispatch, showToast, videoRef } = useApp();
@@ -11,6 +12,7 @@ export function useCamera(controller = false) {
     const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const { cameraOn, facingMode, torchOn, cameraStatus } = state;
+    const { cameraDeviceId, cameraFacingMode } = state.settings;
 
     // Request camera permission using Capacitor
     const requestCameraPermission = useCallback(async (): Promise<boolean> => {
@@ -41,7 +43,7 @@ export function useCamera(controller = false) {
 
         const request = ++generation.current;
         dispatch({ type: 'SET_CAMERA_STATUS', payload: 'starting' });
-        log(`Starting camera: ${facingMode}`);
+        log(`Starting camera: ${cameraFacingMode}`);
 
         try {
             // Request permission first via Capacitor
@@ -60,7 +62,7 @@ export function useCamera(controller = false) {
 
             const stream = await navigator.mediaDevices.getUserMedia({
                 video: {
-                    facingMode: facingMode,
+                    ...(cameraDeviceId ? { deviceId: { exact: cameraDeviceId } } : { facingMode: cameraFacingMode }),
                     width: { ideal: 1920 },
                     height: { ideal: 1080 },
                 },
@@ -80,26 +82,29 @@ export function useCamera(controller = false) {
                 }
             }
 
-            // Check for torch capability
             if (request !== generation.current) return;
             const track = stream.getVideoTracks()[0];
+            const actual = track.getSettings?.() ?? {};
+            const facing = cameraFacing(actual.facingMode, track.label) ?? cameraFacingMode;
             const capabilities = track.getCapabilities?.() as { torch?: boolean } | undefined;
-            const hasTorch = capabilities?.torch === true;
-            dispatch({ type: 'SET_HAS_TORCH', payload: hasTorch });
-
-            // Check for multiple cameras
-            const devices = await navigator.mediaDevices.enumerateDevices();
+            const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
             if (request !== generation.current) return;
-            const videoInputs = devices.filter((d) => d.kind === 'videoinput');
-            dispatch({ type: 'SET_HAS_MULTIPLE_CAMERAS', payload: videoInputs.length > 1 });
-
-            dispatch({ type: 'SET_CAMERA_STATUS', payload: 'ready' });
+            const id = actual.deviceId || devices.find(d => d.kind === 'videoinput' && d.label && d.label === track.label)?.deviceId || cameraDeviceId || null;
+            dispatch({ type: 'SET_CAMERA_READY', payload: {
+                id, facing, devices: listCameraInputs(devices, id, facing), hasTorch: capabilities?.torch === true
+            } });
             log('Camera ready');
         } catch (e) {
             if (request !== generation.current) return;
             const err = e as Error;
             log(`Camera error: ${err.message}`, 'error');
 
+            // Stale or unavailable explicit camera: retry automatic selection, never loop on the same ID.
+            if (cameraDeviceId && ['NotFoundError', 'OverconstrainedError', 'NotReadableError', 'AbortError'].includes(err.name)) {
+                dispatch({ type: 'SET_CAMERA_SELECTION', payload: { id: null, facing: cameraFacingMode } });
+                showToast('กล้องที่เลือกไม่พร้อมใช้งาน กลับไปใช้กล้องอัตโนมัติ', 'info');
+                return;
+            }
             if (err.name === 'NotAllowedError') {
                 dispatch({ type: 'SET_CAMERA_STATUS', payload: 'denied' });
                 showToast('กรุณาอนุญาตการใช้กล้อง', 'error');
@@ -108,7 +113,7 @@ export function useCamera(controller = false) {
                 showToast('เปิดกล้องไม่สำเร็จ: ' + err.message, 'error');
             }
         }
-    }, [facingMode, dispatch, showToast, requestCameraPermission]);
+    }, [cameraDeviceId, cameraFacingMode, dispatch, showToast, requestCameraPermission, videoRef]);
 
     // Stop camera
     const stopCamera = useCallback(() => {
@@ -181,9 +186,14 @@ export function useCamera(controller = false) {
     // Switch facing mode
     const switchCamera = useCallback(() => {
         const newMode = facingMode === 'environment' ? 'user' : 'environment';
-        dispatch({ type: 'SET_FACING_MODE', payload: newMode });
-        dispatch({ type: 'SET_TORCH_ON', payload: false });
+        dispatch({ type: 'SET_CAMERA_SELECTION', payload: { id: null, facing: newMode } });
     }, [facingMode, dispatch]);
+
+    const selectCamera = useCallback((id: string) => {
+        const device = state.cameraDevices.find(d => d.id === id);
+        if (!device || (id === state.activeCameraId && id === cameraDeviceId)) return;
+        dispatch({ type: 'SET_CAMERA_SELECTION', payload: { id, facing: device.facing ?? facingMode } });
+    }, [state.cameraDevices, state.activeCameraId, cameraDeviceId, facingMode, dispatch]);
 
     // Toggle torch
     const toggleTorch = useCallback(async () => {
@@ -221,6 +231,9 @@ export function useCamera(controller = false) {
         hasTorch: state.hasTorch,
         toggleCameraOn,
         switchCamera,
+        selectCamera,
+        cameraDevices: state.cameraDevices,
+        activeCameraId: state.activeCameraId,
         toggleTorch,
         startCamera,
         stopCamera,

@@ -1,16 +1,19 @@
 import { getOriginalBlob } from './db';
 import type { LocationDetails, OverlayFontFamily, OverlayFrame, OverlayTextAlignment, Photo, Settings, TimestampFormat } from '../types';
 import { formatDMS, formatTimestamp } from './format';
+import { loadDeviceFont, loadedDeviceFont } from './deviceFonts';
 
-const OVERLAY_FONT_STACKS: Record<OverlayFontFamily, string> = {
+const OVERLAY_FONT_STACKS: Record<Exclude<OverlayFontFamily, `device:${string}`>, string> = {
     'android-ui': '"Roboto", "Timestamp Noto Sans Thai UI", "Noto Sans Thai UI", sans-serif',
     'noto-thai-ui': '"Timestamp Noto Sans Thai UI", "Noto Sans Thai UI", sans-serif',
     'noto-thai-looped-ui': '"Timestamp Noto Sans Thai Looped UI", "Noto Sans Thai Looped UI", sans-serif',
     'system-sans': 'system-ui, -apple-system, "Segoe UI", sans-serif',
 };
 
-function getOverlayFontStack(fontFamily: OverlayFontFamily): string {
-    return OVERLAY_FONT_STACKS[fontFamily] ?? OVERLAY_FONT_STACKS['android-ui'];
+export function getOverlayFontStack(fontFamily: OverlayFontFamily): string {
+    const selected = loadedDeviceFont(fontFamily);
+    if (selected) return '"' + selected + '", ' + OVERLAY_FONT_STACKS['android-ui'];
+    return OVERLAY_FONT_STACKS[fontFamily as keyof typeof OVERLAY_FONT_STACKS] ?? OVERLAY_FONT_STACKS['android-ui'];
 }
 
 function getBundledFontFamily(fontFamily: OverlayFontFamily): string | null {
@@ -32,7 +35,9 @@ export async function ensureOverlayFontReady(
 ): Promise<void> {
     if (!document.fonts?.load) return;
 
-    const bundledFontFamily = getBundledFontFamily(fontFamily);
+    if (fontFamily.startsWith('device:')) await loadDeviceFont(fontFamily);
+    // A selected font may not include Thai glyphs. Keep the original bundled fallback available.
+    const bundledFontFamily = getBundledFontFamily(fontFamily.startsWith('device:') ? 'android-ui' : fontFamily);
     if (!bundledFontFamily) return;
 
     try {

@@ -1,5 +1,5 @@
 import { createContext, useContext, useReducer, useEffect, useState, type ReactNode, useCallback, useRef } from 'react';
-import type { Photo, Settings, ToastMessage, CameraStatus, ModalType, PhotoRecord, TrashPhoto, LibraryRecord } from '../types';
+import type { Photo, Settings, ToastMessage, CameraStatus, ModalType, PhotoRecord, TrashPhoto, LibraryRecord, CameraInput, CameraFacing } from '../types';
 import { loadSettings, saveSettings, DEFAULT_SETTINGS, resetSettings as resetSettingsStorage } from '../lib/settings';
 import {
     getAllPhotos, addPhoto as addPhotoDB, updatePhoto as updatePhotoDB, updatePhotos as updatePhotosDB, getAllTrash,
@@ -14,7 +14,9 @@ import { log } from '../lib/logger';
 interface AppState {
     // Camera
     cameraOn: boolean;
-    facingMode: 'environment' | 'user';
+    facingMode: CameraFacing; // actual stream orientation
+    cameraDevices: CameraInput[];
+    activeCameraId: string | null;
     torchOn: boolean;
     hasMultipleCameras: boolean;
     hasTorch: boolean;
@@ -53,7 +55,8 @@ type Action =
     | { type: 'REORDER_PHOTOS'; payload: string[] }
     | { type: 'DELETE_PHOTOS'; payload: string[] }
     | { type: 'SET_CAMERA_ON'; payload: boolean }
-    | { type: 'SET_FACING_MODE'; payload: 'environment' | 'user' }
+    | { type: 'SET_CAMERA_SELECTION'; payload: { id: string | null; facing: CameraFacing } }
+    | { type: 'SET_CAMERA_READY'; payload: { id: string | null; facing: CameraFacing; devices: CameraInput[]; hasTorch: boolean } }
     | { type: 'SET_TORCH_ON'; payload: boolean }
     | { type: 'SET_HAS_MULTIPLE_CAMERAS'; payload: boolean }
     | { type: 'SET_HAS_TORCH'; payload: boolean }
@@ -80,6 +83,8 @@ type Action =
 const initialState: AppState = {
     cameraOn: true,
     facingMode: 'environment',
+    cameraDevices: [],
+    activeCameraId: null,
     torchOn: false,
     hasMultipleCameras: false,
     hasTorch: false,
@@ -130,8 +135,15 @@ function appReducer(state: AppState, action: Action): AppState {
             { const ids=new Set(action.payload);return {...state,photos:state.photos.filter(photo=>!ids.has(photo.id))}; }
         case 'SET_CAMERA_ON':
             return { ...state, cameraOn: action.payload };
-        case 'SET_FACING_MODE':
-            return { ...state, facingMode: action.payload };
+        case 'SET_CAMERA_SELECTION': {
+            const settings = { ...state.settings, cameraDeviceId: action.payload.id, cameraFacingMode: action.payload.facing };
+            saveSettings(settings);
+            return { ...state, settings, cameraStatus: state.cameraOn ? 'starting' : 'off', torchOn: false, hasTorch: false };
+        }
+        case 'SET_CAMERA_READY':
+            return { ...state, facingMode: action.payload.facing, activeCameraId: action.payload.id,
+                cameraDevices: action.payload.devices, hasMultipleCameras: action.payload.devices.length > 1,
+                hasTorch: action.payload.hasTorch, torchOn: false, cameraStatus: 'ready' };
         case 'SET_TORCH_ON':
             return { ...state, torchOn: action.payload };
         case 'SET_HAS_MULTIPLE_CAMERAS':

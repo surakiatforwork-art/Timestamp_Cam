@@ -7,9 +7,10 @@ import { useApp } from '../../context/AppContext';
 import { PRESET_SIZES, resetSettings } from '../../lib/settings';
 import { requestLocationPermission, reverseGeocodeDetails, forwardGeocode } from '../../lib/geocoding';
 import { getLogs, clearLogs, copyLogs, subscribeToLogs } from '../../lib/logger';
-import type { OverlayFontFamily, OverlayTextAlignment, PresetSize, TimestampFormat } from '../../types';
+import type { OverlayTextAlignment, PresetSize, TimestampFormat } from '../../types';
 import { useLiveLocation } from '../../lib/liveLocation';
 import OverlayFrameEditor from '../common/OverlayFrameEditor';
+import OverlayFontPicker from '../common/OverlayFontPicker';
 
 const ALIGNMENT_OPTIONS: Array<{ horizontal: OverlayTextAlignment['horizontal']; vertical: OverlayTextAlignment['vertical']; icon: typeof ArrowUp; label: string }> = [
     { horizontal: 'left', vertical: 'top', icon: ArrowUpLeft, label: 'ซ้ายบน' },
@@ -234,7 +235,7 @@ export default function SettingsModal() {
                         <div className="settings-category-list">{categories.slice(4,6).map(renderCategory)}</div>
                         <div className="settings-list-label">ระบบ</div>
                         <div className="settings-category-list">{categories.slice(6).map(renderCategory)}</div>
-                        <p className="settings-version">Timestamp Cam · v1.5.9</p>
+                        <p className="settings-version">Timestamp Cam · v1.6.0</p>
                     </div>}
                     {page && <div key={page} className="settings-detail">
                     {/* Time Section */}
@@ -365,23 +366,8 @@ export default function SettingsModal() {
                             />
                         </div>
 
-                        <div className="settings-row">
-                            <label>ฟอนต์</label>
-                            <select
-                                value={settings.overlayFontFamily}
-                                onChange={(e) => {
-                                    dispatch({
-                                        type: 'SET_SETTINGS',
-                                        payload: { overlayFontFamily: e.target.value as OverlayFontFamily },
-                                    });
-                                }}
-                            >
-                                <option value="android-ui">Android UI (เหมือนตัวอย่าง)</option>
-                                <option value="noto-thai-ui">Noto Sans Thai UI</option>
-                                <option value="noto-thai-looped-ui">Noto Sans Thai Looped UI</option>
-                                <option value="system-sans">System Sans</option>
-                            </select>
-                        </div>
+                        <OverlayFontPicker value={settings.overlayFontFamily} weight={settings.overlayFontWeight}
+                            onChange={overlayFontFamily => dispatch({ type: 'SET_SETTINGS', payload: { overlayFontFamily } })}/>
 
                         <div className="settings-row">
                             <label>ความหนาฟอนต์</label>

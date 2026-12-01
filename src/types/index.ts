@@ -64,12 +64,20 @@ export type OverlayFontFamily =
     | 'android-ui'
     | 'noto-thai-ui'
     | 'noto-thai-looped-ui'
-    | 'system-sans';
+    | 'system-sans'
+    | `device:${string}`;
+
+export type CameraFacing = 'environment' | 'user';
+export interface CameraInput { id: string; label: string; facing?: CameraFacing }
 
 export type TimestampFormat = 'thai-verbose' | 'iso' | 'sample-overlay';
 
 // App settings stored in localStorage
 export interface Settings {
+    // Camera preference (null preserves automatic camera selection).
+    cameraDeviceId: string | null;
+    cameraFacingMode: CameraFacing;
+
     // Time
     globalTimeMode: 'now' | 'custom';
     globalCustomTime: string;
