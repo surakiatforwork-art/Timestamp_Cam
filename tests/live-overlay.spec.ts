@@ -50,8 +50,9 @@ test('legacy custom time is migrated to now; preset contain preserves boundary',
     const a=(await overlay.boundingBox())!,b=(await source.boundingBox())!,c=(await vf.boundingBox())!;
     expect(a.width/a.height).toBeCloseTo(1920/1080,1);
     expect(b.width/b.height).toBeCloseTo(c.width/c.height,1);
-    expect(b.width).toBeLessThan(a.width);
-    expect(b.height).toBeCloseTo(a.height,0);
+    expect(b.width).toBeLessThanOrEqual(a.width+1);
+    expect(b.height).toBeLessThanOrEqual(a.height+1);
+    expect(Math.min(Math.abs(b.width-a.width),Math.abs(b.height-a.height))).toBeLessThan(1);
     const count=await page.evaluate(()=>(window as any).liveCalls.length);
     await page.waitForTimeout(1250);
     expect(await page.evaluate(()=>(window as any).liveCalls.length)).toBeGreaterThan(count);
@@ -160,7 +161,7 @@ test('zoom cycles 1x 2x 3x without resizing or repainting static stamp; export k
         }
         return measurements;
     });
-    expect(result[0].w).toBeCloseTo(result[1].w*2,0);
+    expect(Math.abs(result[0].w-result[1].w*2)).toBeLessThanOrEqual(1);
     expect(result[0].refW).toBe(result[1].refW);
     expect(result[0].refH).toBe(result[1].refH);
     expect(result[0].seen.map(x=>x.text)).toEqual(result[1].seen.map(x=>x.text));

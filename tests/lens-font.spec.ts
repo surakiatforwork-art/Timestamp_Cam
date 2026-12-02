@@ -38,6 +38,8 @@ test('camera lists actual exposed device inputs, requests selected ID and rememb
             { kind: 'videoinput', deviceId: 'rear-main', label: 'Back camera', groupId: 'r' },
             { kind: 'videoinput', deviceId: 'rear-wide', label: 'Back wide camera', groupId: 'r2' },
             { kind: 'videoinput', deviceId: 'front', label: 'Front camera', groupId: 'f' },
+            { kind: 'videoinput', deviceId: 'front-wide', label: 'Front wide camera', groupId: 'f2' },
+            { kind: 'videoinput', deviceId: 'unknown', label: 'Other camera', groupId: 'x' },
             { kind: 'audioinput', deviceId: 'mic', label: 'Microphone', groupId: 'm' }
         ];
         Object.defineProperty(media, 'enumerateDevices', { value: async () => devices });
@@ -48,27 +50,46 @@ test('camera lists actual exposed device inputs, requests selected ID and rememb
             if (!devices.some(d => d.deviceId === id && d.kind === 'videoinput')) throw new DOMException('Not found','NotFoundError');
             const stream = await original({video:{width:{ideal:640},height:{ideal:480}},audio:false});
             const track = stream.getVideoTracks()[0], get = track.getSettings.bind(track);
-            Object.defineProperty(track,'getSettings',{value:()=>({...get(),deviceId:id,facingMode:id==='front'?'user':'environment'})});
+            Object.defineProperty(track,'getSettings',{value:()=>({...get(),deviceId:id,facingMode:id.startsWith('front')?'user':'environment'})});
             (window as any).__lastCameraId = id;
             return stream;
         }});
     });
     await page.goto('/');
-    const select = page.getByLabel('เลือกเลนส์กล้อง', { exact: true });
-    await expect(select).toHaveValue('rear-main');
-    await expect(select.locator('option')).toHaveCount(3);
-    await select.selectOption('rear-wide');
-    await expect(select).toHaveValue('rear-wide');
+    const select = page.getByRole('button', { name: 'เลือกเลนส์กล้อง', exact: true });
+    const sheet = page.locator('.camera-lens-sheet');
+    await expect(select).toHaveAttribute('data-active-camera','rear-main');
+    await select.click();
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByRole('radio')).toHaveCount(2);
+    await expect(sheet.getByRole('radio').nth(0)).toHaveAttribute('data-camera-id','rear-main');
+    await expect(sheet.getByRole('radio').nth(1)).toHaveAttribute('data-camera-id','rear-wide');
+    await expect(page.locator('.shutter-btn')).toBeDisabled();
+    await page.evaluate(()=>window.dispatchEvent(new Event('native-hardware-shutter')));
+    await expect(page.locator('.thumbnail')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await select.click();
+    await sheet.locator('[data-camera-id="rear-wide"]').click();
+    await expect(sheet).toHaveCount(0);
+    await expect(select).toHaveAttribute('data-active-camera','rear-wide');
     await expect(page.locator('.shutter-btn')).toBeEnabled();
     await expect.poll(() => page.evaluate(() => (window as any).__lastCameraId)).toBe('rear-wide');
     await page.reload();
-    await expect(select).toHaveValue('rear-wide');
+    await expect(select).toHaveAttribute('data-active-camera','rear-wide');
     await expect(page.locator('.shutter-btn')).toBeEnabled();
-    await select.selectOption('front');
-    await expect(page.locator('.viewfinder')).toHaveClass(/front-camera/);
-    await expect(select).toHaveValue('front');
     await page.getByTitle('สลับกล้อง',{exact:true}).click();
-    await expect(select).toHaveValue('rear-main');
+    await expect(page.locator('.viewfinder')).toHaveClass(/front-camera/);
+    await expect(select).toHaveAttribute('data-active-camera','front');
+    await select.click();
+    await expect(sheet.getByRole('radio')).toHaveCount(2);
+    await expect(sheet.getByRole('radio').nth(0)).toHaveAttribute('data-camera-id','front');
+    await expect(sheet.getByRole('radio').nth(1)).toHaveAttribute('data-camera-id','front-wide');
+    await sheet.locator('[data-camera-id="front-wide"]').click();
+    await expect(select).toHaveAttribute('data-active-camera','front-wide');
+    await expect(page.locator('.shutter-btn')).toBeEnabled();
+    await page.getByTitle('สลับกล้อง',{exact:true}).click();
+    await expect(select).toHaveAttribute('data-active-camera','rear-main');
     await expect(page.locator('.viewfinder')).not.toHaveClass(/front-camera/);
     // Stale persisted device IDs must fail back to automatic camera.
     await page.evaluate(() => {
@@ -76,7 +97,7 @@ test('camera lists actual exposed device inputs, requests selected ID and rememb
         localStorage.setItem('timestamp-settings', JSON.stringify({...settings,cameraDeviceId:'removed-camera',cameraFacingMode:'environment'}));
     });
     await page.reload();
-    await expect(select).toHaveValue('rear-main');
+    await expect(select).toHaveAttribute('data-active-camera','rear-main');
     await expect(page.locator('.shutter-btn')).toBeEnabled();
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('timestamp-settings') || '{}').cameraDeviceId)).toBe(null);
 });

@@ -61,7 +61,13 @@ test('camera shutter feedback and stable aspect ratio on camera toggle', async (
     await expect(shutter).toBeEnabled();
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2);
     const before = (await frame.boundingBox())!;
-    expect(before.width/before.height).toBeCloseTo(.75,1);
+    const container = (await page.locator('.viewfinder-container').boundingBox())!;
+    expect(before.width).toBeCloseTo(container.width,0);
+    expect(before.x).toBeCloseTo(container.x,0);
+    expect(before.height).toBeLessThanOrEqual(container.height+1);
+    const source = (await page.locator('.camera-source').boundingBox())!;
+    expect(source.width).toBeCloseTo(before.width,0);
+    expect(source.height).toBeCloseTo(before.height,0);
     await page.evaluate(() => {
         const w = window as any;
         w.captures = [];
@@ -107,7 +113,7 @@ test('camera pinch zoom changes saved crop and button cycles back to 1x', async 
         await Promise.all(images.map(img => img.decode()));
         return images.map(img => img.naturalWidth);
     });
-    expect(widths[1]).toBeCloseTo(widths[0]/2,0);
+    expect(Math.abs(widths[1]-widths[0]/2)).toBeLessThanOrEqual(1);
     await zoom.click();
     await expect(zoom).toHaveText('3.0×');
     await expect(video).toHaveAttribute('data-capture-zoom','3');

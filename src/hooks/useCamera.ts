@@ -194,7 +194,7 @@ export function useCamera(controller = false) {
 
     const selectCamera = useCallback((id: string) => {
         const device = state.cameraDevices.find(d => d.id === id);
-        if (!device || (id === state.activeCameraId && id === cameraDeviceId)) return;
+        if (!device || device.facing !== facingMode || (id === state.activeCameraId && id === cameraDeviceId)) return;
         dispatch({ type: 'SET_CAMERA_SELECTION', payload: { id, facing: device.facing ?? facingMode } });
     }, [state.cameraDevices, state.activeCameraId, cameraDeviceId, facingMode, dispatch]);
 

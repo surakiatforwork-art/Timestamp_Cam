@@ -3,7 +3,8 @@ import { useApp } from '../../context/AppContext';
 import { useCamera } from '../../hooks/useCamera';
 import { calculateCoverCrop } from '../../lib/canvas';
 import LiveOverlay from './LiveOverlay';
-import { hasAdditionalWebInputs, refreshCapabilities } from '../../lib/cameraCapabilities';
+import { refreshCapabilities } from '../../lib/cameraCapabilities';
+import CameraLensPicker from './CameraLensPicker';
 
 export default function Stage() {
     const { state } = useApp();
@@ -217,16 +218,9 @@ export default function Stage() {
 
                     <div ref={flashRef} className="camera-flash" aria-hidden="true" />
                     {showVideo && focus && <span className="camera-focus-ring" aria-label="กำลังโฟกัส" style={{left:focus.x,top:focus.y}} />}
-                    {cameraOn && hasAdditionalWebInputs(cameraDevices) && <select
-                        className="camera-lens-select"
-                        aria-label="เลือกเลนส์กล้อง"
-                        title="เลือกกล้องที่อุปกรณ์เปิดให้ใช้งาน"
-                        value={activeCameraId ?? ''}
-                        disabled={cameraStatus === 'starting' || state.activeModal !== 'none' || !!state.importProgress || !!state.downloadProgress}
-                        onChange={e => selectCamera(e.target.value)}>
-                        {!cameraDevices.some(d => d.id === activeCameraId) && <option value="" disabled>เลือกกล้อง</option>}
-                        {cameraDevices.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}
-                    </select>}
+                    {cameraOn && <CameraLensPicker inputs={cameraDevices} facing={facingMode} activeId={activeCameraId}
+                        enabled={showVideo && state.activeModal === 'none' && !state.importProgress && !state.downloadProgress}
+                        onSelect={selectCamera}/>}
                     {showVideo && <button className="camera-zoom-indicator" type="button" aria-label={`ซูม ${zoom.toFixed(1)} เท่า · แตะเพื่อเปลี่ยนระดับ`} title="เปลี่ยนระดับซูม" onClick={cycleZoom}>{zoom.toFixed(1)}×</button>}
 
                 </div>

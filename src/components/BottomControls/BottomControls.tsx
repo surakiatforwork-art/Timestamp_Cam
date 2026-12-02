@@ -43,7 +43,7 @@ export default function BottomControls() {
         return () => { window.removeEventListener('timestamp-picker-open', open); window.removeEventListener('timestamp-picker-close', close); };
     }, []);
     const handleCapture = async () => {
-        if (!cameraOn || !videoRef.current || cameraStatus !== 'ready' || isCapturing || state.activeModal !== "none" || pickerOpen || document.querySelector('.topbar-more-panel') || isConfirmOpen() || state.importProgress || state.downloadProgress) return;
+        if (!cameraOn || !videoRef.current || cameraStatus !== 'ready' || isCapturing || state.activeModal !== "none" || pickerOpen || document.querySelector('.camera-lens-backdrop') || document.querySelector('.topbar-more-panel') || isConfirmOpen() || state.importProgress || state.downloadProgress) return;
         await capturePhoto(videoRef.current);
     };
 
@@ -64,7 +64,7 @@ export default function BottomControls() {
         window.addEventListener('native-hardware-shutter', shutter);
         return () => window.removeEventListener('native-hardware-shutter', shutter);
     });
-    const canCapture = cameraOn && cameraStatus === 'ready' && !isCapturing;
+    const canCapture = cameraOn && cameraStatus === 'ready' && !isCapturing && !pickerOpen;
     const canSwitchCamera = cameraOn && hasMultipleCameras && cameraStatus === 'ready';
 
     return (
