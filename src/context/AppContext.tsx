@@ -2,7 +2,7 @@ import { createContext, useContext, useReducer, useEffect, useState, type ReactN
 import type { Photo, Settings, ToastMessage, CameraStatus, ModalType, PhotoRecord, TrashPhoto, LibraryRecord, CameraInput, CameraFacing } from '../types';
 import { loadSettings, saveSettings, DEFAULT_SETTINGS, resetSettings as resetSettingsStorage } from '../lib/settings';
 import {
-    getAllPhotos, addPhoto as addPhotoDB, updatePhoto as updatePhotoDB, updatePhotos as updatePhotosDB, getAllTrash,
+    getAllPhotos, addPhoto as addPhotoDB, addNativePhoto as addNativePhotoDB, updatePhoto as updatePhotoDB, updatePhotos as updatePhotosDB, getAllTrash,
     movePhotosToTrash as movePhotosToTrashDB,
     restoreTrashPhotos as restoreTrashPhotosDB, permanentlyDeleteTrashPhotos,
     reorderPhotos as reorderPhotosDB,
@@ -56,7 +56,7 @@ type Action =
     | { type: 'DELETE_PHOTOS'; payload: string[] }
     | { type: 'SET_CAMERA_ON'; payload: boolean }
     | { type: 'SET_CAMERA_SELECTION'; payload: { id: string | null; facing: CameraFacing; label?: string } }
-    | { type: 'SET_CAMERA_READY'; payload: { id: string | null; facing: CameraFacing; devices: CameraInput[]; hasTorch: boolean } }
+    | { type: 'SET_CAMERA_READY'; payload: { id: string | null; facing: CameraFacing; devices: CameraInput[]; hasTorch: boolean; remember?: boolean } }
     | { type: 'SET_TORCH_ON'; payload: boolean }
     | { type: 'SET_HAS_MULTIPLE_CAMERAS'; payload: boolean }
     | { type: 'SET_HAS_TORCH'; payload: boolean }
@@ -137,6 +137,11 @@ function appReducer(state: AppState, action: Action): AppState {
             return { ...state, cameraOn: action.payload };
         case 'SET_CAMERA_SELECTION': {
             const {id,facing,label}=action.payload;
+            if(state.settings.cameraEngine==='native'){
+                const settings={...state.settings,cameraFacingMode:facing,nativeLensPreferences:{...state.settings.nativeLensPreferences,[facing]:id?{id,label:label??''}:null}};
+                saveSettings(settings);
+                return {...state,settings,cameraStatus:state.cameraOn?'starting':'off',torchOn:false,hasTorch:false};
+            }
             const preferences={...state.settings.cameraLensPreferences,[facing]:id?{id,label:label??''}:null};
             const settings = { ...state.settings, cameraDeviceId:id, cameraFacingMode:facing, cameraLensPreferences:preferences };
             saveSettings(settings);
@@ -146,11 +151,12 @@ function appReducer(state: AppState, action: Action): AppState {
             const {id,facing,devices}=action.payload;
             const input=devices.find(d=>d.id===id&&d.facing===facing);
             let settings=state.settings;
-            if(input&&id){
-                const previous=settings.cameraLensPreferences[facing];
+            if(input&&id&&action.payload.remember!==false){
+                const key=settings.cameraEngine==="native"?"nativeLensPreferences":"cameraLensPreferences";
+                const previous=settings[key][facing];
                 const label=input.sourceLabel??'';
                 if(previous?.id!==id||previous.label!==label){
-                    settings={...settings,cameraLensPreferences:{...settings.cameraLensPreferences,[facing]:{id,label}}};
+                    settings={...settings,[key]:{...settings[key],[facing]:{id,label}}};
                     saveSettings(settings);
                 }
             }
@@ -195,7 +201,7 @@ function appReducer(state: AppState, action: Action): AppState {
         case 'SET_SETTINGS': {
             const newSettings = { ...state.settings, ...action.payload, globalTimeMode: 'now' as const };
             saveSettings(newSettings);
-            return { ...state, settings: newSettings };
+            return { ...state, settings: newSettings, ...(newSettings.cameraEngine!==state.settings.cameraEngine?{cameraStatus:state.cameraOn?"starting" as const:"off" as const,hasTorch:false,torchOn:false,activeCameraId:null,cameraDevices:[],hasMultipleCameras:false}:{}) };
         }
         case 'RESET_SETTINGS':
             resetSettingsStorage();
@@ -225,6 +231,7 @@ interface AppContextType {
     dispatch: React.Dispatch<Action>;
     // Helper functions
     addPhoto: (record: PhotoRecord) => Promise<void>;
+    addNativePhoto:(record:Omit<PhotoRecord,"baseBlob">,path:string)=>Promise<void>;
     updatePhotos: (ids: string[], updates: Partial<PhotoRecord>) => Promise<void>;
     updatePhoto: (id: string, updates: Partial<PhotoRecord>) => Promise<void>;
     trashPhotos: (ids:string[]) => Promise<number>;
@@ -332,6 +339,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         log(`Photo added: ${record.id}`);
     }, [state.storageStatus]);
 
+    const addNativePhoto=useCallback(async(record:Omit<PhotoRecord,'baseBlob'>,path:string)=>{
+        if(state.storageStatus!=='ready')throw Error('Photo storage is not ready');
+        const saved=await addNativePhotoDB(record,path);
+        dispatch({type:'ADD_PHOTO',payload:runtimePhoto(saved)});
+        log('Photo added: '+record.id);
+    },[state.storageStatus,runtimePhoto]);
+
     // Update photo
     const updatePhoto = useCallback(async (id: string, updates: Partial<PhotoRecord>) => {
         await updatePhotoDB(id, updates);
@@ -420,6 +434,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 state,
                 dispatch,
                 addPhoto,
+                addNativePhoto,
                 updatePhoto,
                 updatePhotos,
                 deletePhoto,

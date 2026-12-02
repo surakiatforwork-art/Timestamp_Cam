@@ -14,7 +14,8 @@ export default function CameraLensPicker({inputs,facing,activeId,enabled,onSelec
     const menuId=useId();
     const side=facing==='user'?'กล้องหน้า':'กล้องหลัง';
     const activeIndex=lenses.findIndex(c=>c.id===activeId);
-    const title=activeIndex>=0?'เลนส์ '+(activeIndex+1):'เลือกเลนส์';
+    const opticalTitle=(n:number)=>Number.isInteger(n)?n+'\u00d7':n.toFixed(1)+'\u00d7';
+    const title=activeIndex>=0&&lenses[activeIndex].opticalZoom?opticalTitle(lenses[activeIndex].opticalZoom!):activeIndex>=0?'เลนส์ '+(activeIndex+1):'เลือกเลนส์';
     const visible=enabled&&lenses.length>1;
     const expanded=open&&visible;
     const dismiss=(focus=true)=>{setOpen(false);if(focus)triggerRef.current?.focus({preventScroll:true});};
@@ -69,7 +70,7 @@ export default function CameraLensPicker({inputs,facing,activeId,enabled,onSelec
                 return <button type="button" key={lens.id} role="radio" aria-checked={active}
                     data-camera-id={lens.id} className={'camera-lens-option'+(active?' active':'')}
                     onClick={()=>{dismiss();if(!active)onSelect(lens.id);}}>
-                    <span className="camera-lens-name">{side} · เลนส์ {i+1}</span>
+                    <span className="camera-lens-name">{side} · เลนส์ {lens.opticalZoom?opticalTitle(lens.opticalZoom):i+1}</span>
                     {active&&<Check className="ui-icon camera-lens-check" aria-hidden="true"/>}
                 </button>;
             })}

@@ -65,7 +65,7 @@ export default function BottomControls() {
         return () => window.removeEventListener('native-hardware-shutter', shutter);
     });
     const canCapture = cameraOn && cameraStatus === 'ready' && !isCapturing && !pickerOpen;
-    const canSwitchCamera = cameraOn && hasMultipleCameras && cameraStatus === 'ready';
+    const canSwitchCamera = cameraOn && hasMultipleCameras && cameraStatus === 'ready' && !isCapturing;
 
     return (
         <div className="bottom-controls">

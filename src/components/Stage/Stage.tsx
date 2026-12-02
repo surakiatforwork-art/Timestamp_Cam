@@ -1,9 +1,10 @@
+import { Sun } from 'lucide-react';
 import { useEffect, useRef, useLayoutEffect, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useCamera } from '../../hooks/useCamera';
-import { calculateCoverCrop } from '../../lib/canvas';
+import { calculateCoverCrop,getLiveOutputGeometry } from '../../lib/canvas';
+import {nativeCamera,nativeEnabled} from '../../lib/nativeCamera';
 import LiveOverlay from './LiveOverlay';
-import { refreshCapabilities } from '../../lib/cameraCapabilities';
 import CameraLensPicker from './CameraLensPicker';
 
 export default function Stage() {
@@ -11,6 +12,10 @@ export default function Stage() {
     const { videoRef, cameraStatus, facingMode, cameraOn, cameraDevices, activeCameraId, selectCamera } = useCamera(true);
     const viewfinderRef = useRef<HTMLDivElement>(null);
     const flashRef = useRef<HTMLDivElement>(null);
+    const [transition,setTransition]=useState<{dataUrl?:string;native:boolean;zoom:number;mirror:boolean}|null>(null);
+    const transitionRef=useRef<HTMLDivElement>(null);
+    const transitionStarted=useRef(false);
+    const captureProgressRef=useRef<HTMLDivElement>(null);
     const flashAnimation = useRef<Animation | null>(null);
     const flyAnimation = useRef<Animation | null>(null);
     const flyNode = useRef<HTMLImageElement | null>(null);
@@ -22,41 +27,138 @@ export default function Stage() {
     const [focus, setFocus] = useState<{ x: number; y: number } | null>(null);
     const [focusSupported, setFocusSupported] = useState(false);
     const focusBusy = useRef(false);
+    const [exposure,setExposure]=useState({min:0,max:0,step:0,index:0});
+    const exposureRef=useRef(exposure), exposureEpoch=useRef(0), exposurePending=useRef(false);
+    const exposureWanted=useRef<number|null>(null), exposureApplied=useRef(0);
+    const exposureDrag=useRef(false),focusAnchor=useRef<{x:number;y:number}|null>(null);
+    const [exposureDragging,setExposureDragging]=useState(false);
+    const exposureAvailable=exposure.max>exposure.min&&exposure.step>0;
+    const hideFocusLater=()=>{clearTimeout(focusTimer.current);focusTimer.current=setTimeout(()=>{if(!exposureDrag.current&&!points.current.size)setFocus(null);},2300);};
+    const pumpExposure=async()=>{
+        if(exposurePending.current||exposureWanted.current===null)return;
+        const token=exposureEpoch.current,index=exposureWanted.current;
+        exposureWanted.current=null;exposurePending.current=true;
+        try{
+            const result=await nativeCamera.setExposure({index});
+            if(token===exposureEpoch.current){
+                exposureApplied.current=result.index;
+                if(exposureWanted.current===null){exposureRef.current={...exposureRef.current,index:result.index};setExposure(exposureRef.current);}
+            }
+        }catch{
+            if(token===exposureEpoch.current&&exposureWanted.current===null){
+                exposureRef.current={...exposureRef.current,index:exposureApplied.current};setExposure(exposureRef.current);
+            }
+        }finally{exposurePending.current=false;if(exposureWanted.current!==null)void pumpExposure();}
+    };
+    const updateExposure=(value:number)=>{
+        const e=exposureRef.current,index=Math.max(e.min,Math.min(e.max,Math.round(value)));
+        if(index===e.index)return;
+        exposureRef.current={...e,index};setExposure(exposureRef.current);
+        exposureWanted.current=index;void pumpExposure();
+    };
     const [zoom, setZoom] = useState(1);
     const zoomRef = useRef(1);
+    const zoomFrame=useRef(0);
     const points = useRef(new Map<number, { x: number; y: number }>());
-    const gesture = useRef<{ distance: number; zoom: number; pinched: boolean; x: number; y: number; time: number } | null>(null);
+    const gesture = useRef<{ distance: number; zoom: number; pinched: boolean; x: number; y: number; time: number; exposureStart:number; exposing?:boolean; moved?:boolean; slider?:boolean } | null>(null);
     const { settings } = state;
+    const native=nativeEnabled(settings);
     const showVideo = cameraOn && cameraStatus === 'ready';
-    // Optional scanner starts only after the existing camera is ready; never block shutter readiness.
-    useEffect(() => {
-        if (!showVideo) return;
-        const timer = setTimeout(() => { void refreshCapabilities(); }, 350);
-        return () => clearTimeout(timer);
-    }, [showVideo]);
+    const previewOpen=state.activeModal==='preview';
+    useEffect(()=>{
+        const begin=(event:Event)=>{
+            const detail=(event as CustomEvent<{dataUrl?:string;native:boolean;zoom:number}>).detail;
+            transitionStarted.current=false;
+            setTransition({...detail,mirror:!detail.native&&facingMode==='user'});
+        };
+        window.addEventListener('timestamp-camera-transition',begin);
+        return()=>window.removeEventListener('timestamp-camera-transition',begin);
+    },[facingMode]);
+    useEffect(()=>{
+        if(!transition)return;
+        if(!cameraOn||cameraStatus==='error'||cameraStatus==='denied'||state.activeModal!=='none'){setTransition(null);return;}
+        if(cameraStatus==='starting'){transitionStarted.current=true;return;}
+        if(cameraStatus!=='ready'||!transitionStarted.current)return;
+        let frame=0,videoFrame:number|undefined,timer:ReturnType<typeof setTimeout>|undefined;
+        let anim:Animation|undefined,disposed=false;
+        const video=videoRef.current;
+        const finish=()=>{
+            if(disposed||anim)return;
+            clearTimeout(timer);
+            frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(()=>{
+                if(disposed)return;
+                const el=transitionRef.current;
+                if(!el||window.matchMedia('(prefers-reduced-motion: reduce)').matches){setTransition(null);return;}
+                anim=el.animate([{opacity:1},{opacity:0}],{duration:220,easing:'ease-out',fill:'forwards'});
+                void anim.finished.then(()=>{if(!disposed)setTransition(null);}).catch(()=>{});
+            });});
+        };
+        // WebView waits for the new video frame; CameraX already gates readiness on STREAMING.
+        if(!native&&video?.requestVideoFrameCallback){videoFrame=video.requestVideoFrameCallback(finish);timer=setTimeout(finish,300);}
+        else finish();
+        return()=>{disposed=true;clearTimeout(timer);cancelAnimationFrame(frame);anim?.cancel();if(videoFrame!==undefined)video?.cancelVideoFrameCallback?.(videoFrame);};
+    },[transition,cameraStatus,cameraOn,state.activeModal,native,videoRef]);
+    const nativeLayoutActive=native&&showVideo&&state.activeModal==='none'&&!state.importProgress&&!state.downloadProgress;
+    useEffect(()=>{
+        const video=videoRef.current;
+        if(native||!video||!showVideo)return;
+        if(previewOpen)video.pause();
+        else if(video.paused)void video.play().catch(()=>{});
+    },[previewOpen,showVideo,videoRef,native]);
+    useLayoutEffect(()=>{
+        if(!native)return;
+        const frame=viewfinderRef.current;if(!frame)return;
+        let raf=0;
+        const layout=()=>{raf=0;const r=frame.getBoundingClientRect();const g=getLiveOutputGeometry(r.width,r.height,settings).source;const d=window.devicePixelRatio||1;
+            void nativeCamera.layout({x:Math.round((r.left+g.x)*d),y:Math.round((r.top+g.y)*d),width:Math.round(g.w*d),height:Math.round(g.h*d),visible:nativeLayoutActive}).catch(()=>{});};
+        const schedule=()=>{if(!raf)raf=requestAnimationFrame(layout);};
+        document.documentElement.classList.toggle('native-camera-visible',nativeLayoutActive);
+        layout();const resize=new ResizeObserver(schedule);resize.observe(frame);window.addEventListener('resize',schedule);
+        return()=>{document.documentElement.classList.remove('native-camera-visible');resize.disconnect();window.removeEventListener('resize',schedule);cancelAnimationFrame(raf);};
+    },[native,nativeLayoutActive,settings,activeCameraId]);
+    // Digital zoom is relative to the selected lens. Only the lens picker or
+    // facing switch may change the active camera ID.
+    const maxZoom=native&&showVideo?Math.max(1,Math.min(3,Number(videoRef.current?.dataset.zoomMax)||3)):3;
     const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const setCameraZoom = (value: number) => {
-        const next = Math.max(1, Math.min(3, value));
-        zoomRef.current = next;
-        if (videoRef.current) {
-            videoRef.current.dataset.captureZoom = String(next);
-            videoRef.current.style.setProperty('--camera-zoom', String(next));
+    const applyCrop = (value:number) => {
+        const crop=Math.max(1,Math.min(maxZoom,value));
+        if(native&&showVideo)void nativeCamera.setZoom({zoom:crop}).catch(()=>{});
+        if(videoRef.current){
+            videoRef.current.dataset.captureZoom=String(crop);
+            videoRef.current.style.setProperty('--camera-zoom',String(crop));
         }
-        setZoom(Math.round(next * 10) / 10);
+    };
+    const setCameraZoom = (value: number) => {
+        const next = Math.max(1, Math.min(maxZoom, value));
+        zoomRef.current = next;
+        if(!native)applyCrop(next);
+        if(!zoomFrame.current)zoomFrame.current=requestAnimationFrame(()=>{zoomFrame.current=0;if(native)applyCrop(zoomRef.current);setZoom(zoomRef.current);});
+    };
+    useEffect(()=>()=>cancelAnimationFrame(zoomFrame.current),[]);
+    const manualSelect=(id:string)=>{
+        void selectCamera(id);
     };
     const cycleZoom=()=>{
         const current=zoomRef.current;
-        setCameraZoom(current<1.95?2:current<2.95?3:1);
+        const levels=[1,2,3].filter(n=>n<=maxZoom);
+        if(maxZoom>levels[levels.length-1]+.01)levels.push(maxZoom);
+        setCameraZoom(levels.find(n=>n>current+.01)??1);
     };
     useLayoutEffect(() => {
-        points.current.clear(); gesture.current = null;
-        setCameraZoom(1); setFocus(null); focusGeneration.current++; focusBusy.current = false;
+        cancelAnimationFrame(zoomFrame.current);zoomFrame.current=0;
+        points.current.clear();gesture.current=null;
+        zoomRef.current=1;setZoom(1);applyCrop(1);
+        setFocus(null);focusAnchor.current=null;focusGeneration.current++;focusBusy.current=false;
+        exposureEpoch.current++;exposureWanted.current=null;exposureDrag.current=false;setExposureDragging(false);
+        const data=videoRef.current?.dataset;
+        const nextExposure=showVideo&&native?{min:Number(data?.exposureMin)||0,max:Number(data?.exposureMax)||0,step:Number(data?.exposureStep)||0,index:Number(data?.exposureIndex)||0}:{min:0,max:0,step:0,index:0};
+        exposureRef.current=nextExposure;exposureApplied.current=nextExposure.index;setExposure(nextExposure);
         clearTimeout(focusTimer.current);
         const track = (videoRef.current?.srcObject as MediaStream | null)?.getVideoTracks()[0];
         const caps = track?.getCapabilities?.() as (MediaTrackCapabilities & { focusMode?: string[]; pointsOfInterest?: unknown }) | undefined;
         const constraints = navigator.mediaDevices?.getSupportedConstraints?.() as (MediaTrackSupportedConstraints & { pointsOfInterest?: boolean }) | undefined;
-        setFocusSupported(!!showVideo && !!track && !!(caps?.pointsOfInterest || constraints?.pointsOfInterest) && !!caps?.focusMode?.includes('single-shot'));
-    }, [facingMode, cameraStatus, cameraOn, activeCameraId]);
+        setFocusSupported(!!showVideo && (native || (!!track && !!(caps?.pointsOfInterest || constraints?.pointsOfInterest) && !!caps?.focusMode?.includes('single-shot'))));
+    }, [facingMode, cameraStatus, cameraOn, activeCameraId,native]);
 
     useEffect(() => {
         const stopFly = () => {
@@ -65,14 +167,28 @@ export default function Stage() {
             flyAnimation.current = null; flyFade.current = null; cardArrival.current = null;
             flyNode.current?.remove(); flyNode.current = null;
         };
+        let completionTimer:ReturnType<typeof setTimeout>|undefined;
+        const progress=(phase:'idle'|'capture'|'saving'|'complete')=>{
+            const el=captureProgressRef.current;if(!el)return;
+            el.dataset.phase=phase;
+            el.setAttribute('aria-hidden',String(phase==='idle'));
+        };
+        const failed=()=>{clearTimeout(completionTimer);progress('idle');};
+        const saving=()=>progress('saving');
         const flash = () => {
+            clearTimeout(completionTimer);stopFly();progress('capture');
             flashAnimation.current?.cancel();
             if (!flashRef.current || reduced()) return;
             flashAnimation.current = flashRef.current.animate([{opacity:.48},{opacity:0}], {duration:125, easing:'ease-out'});
         };
         const saved = (event: Event) => {
-            stopFly();
-            if (reduced()) return;
+            stopFly();clearTimeout(completionTimer);
+            if(reduced()){progress('idle');return;}
+            progress('complete');
+            // This is visual feedback only; persistence and shutter availability never wait.
+            completionTimer=setTimeout(()=>{progress('idle');beginFlight(event);},140);
+        };
+        const beginFlight = (event: Event) => {
             const { id, rect } = (event as CustomEvent<{id:string; rect:DOMRect}>).detail;
             // Wait for lazy thumbnail decode and gallery scroll without holding the shutter.
             const started=performance.now();
@@ -109,18 +225,35 @@ export default function Stage() {
         };
         window.addEventListener('timestamp-capture-start',flash);
         window.addEventListener('timestamp-capture-saved',saved);
-        return () => { window.removeEventListener('timestamp-capture-start',flash); window.removeEventListener('timestamp-capture-saved',saved); flashAnimation.current?.cancel(); stopFly(); clearTimeout(focusTimer.current); focusGeneration.current++; };
+        window.addEventListener('timestamp-capture-saving',saving);
+        window.addEventListener('timestamp-capture-failed',failed);
+        return () => { clearTimeout(completionTimer);window.removeEventListener('timestamp-capture-saving',saving);window.removeEventListener('timestamp-capture-failed',failed);window.removeEventListener('timestamp-capture-start',flash); window.removeEventListener('timestamp-capture-saved',saved); flashAnimation.current?.cancel(); stopFly(); clearTimeout(focusTimer.current); focusGeneration.current++; };
     }, []);
     async function focusAt(x: number, y: number) {
         const video = videoRef.current, frame = viewfinderRef.current;
+        if(native){
+            if(!showVideo||!frame)return;
+            const r=frame.getBoundingClientRect();
+            const g=getLiveOutputGeometry(r.width,r.height,settings).source;
+            const u=(x-r.left-g.x)/g.w,v=(y-r.top-g.y)/g.h;
+            if(u<0||u>1||v<0||v>1){hideFocusLater();return;}
+            const token=++focusGeneration.current;
+            focusBusy.current=true;clearTimeout(focusTimer.current);
+            const anchor={x:x-r.left,y:y-r.top};focusAnchor.current=anchor;setFocus(anchor);
+            hideFocusLater();
+            try{await nativeCamera.focus({x:u,y:v});}
+            catch{if(token===focusGeneration.current&&!exposureAvailable)setFocus(null);}
+            finally{if(token===focusGeneration.current){focusBusy.current=false;if(!exposureDrag.current&&!points.current.size)hideFocusLater();}}
+            return;
+        }
         const track = (video?.srcObject as MediaStream | null)?.getVideoTracks()[0];
         if (!focusSupported || focusBusy.current || !track || !video || !frame || !video.videoWidth || !video.videoHeight) return;
         const rect = (video.parentElement??frame).getBoundingClientRect(), crop = calculateCoverCrop(video.videoWidth,video.videoHeight,rect.width,rect.height);
         if(x<rect.left||x>rect.right||y<rect.top||y>rect.bottom)return;
         const frameRect=frame.getBoundingClientRect();
         const u = Math.max(0,Math.min(1,(x-rect.left)/rect.width)), v = Math.max(0,Math.min(1,(y-rect.top)/rect.height));
-        const rawX = ((facingMode === 'user' ? 1-u : u)-.5)*crop.sw/zoomRef.current + video.videoWidth/2;
-        const rawY = (v-.5)*crop.sh/zoomRef.current + video.videoHeight/2;
+        const rawX = ((facingMode === 'user' ? 1-u : u)-.5)*crop.sw/Math.max(1,zoomRef.current) + video.videoWidth/2;
+        const rawY = (v-.5)*crop.sh/Math.max(1,zoomRef.current) + video.videoHeight/2;
         const generation = ++focusGeneration.current;
         focusBusy.current = true;
         clearTimeout(focusTimer.current);
@@ -141,17 +274,33 @@ export default function Stage() {
         if (!showVideo || e.button !== 0 || points.current.size >= 2 || (e.target as HTMLElement).closest('button,select,option')) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         points.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
-        if (points.current.size === 1) gesture.current = {distance:0,zoom:zoomRef.current,pinched:false,x:e.clientX,y:e.clientY,time:performance.now()};
+        if (points.current.size === 1) {
+            clearTimeout(focusTimer.current);
+            gesture.current = {distance:0,zoom:zoomRef.current,pinched:false,x:e.clientX,y:e.clientY,time:performance.now(),exposureStart:exposureRef.current.index,slider:!!(e.target as HTMLElement).closest('.camera-exposure')};
+        }
         if (points.current.size === 2 && gesture.current) {
             gesture.current = {...gesture.current,distance:Math.max(1,distance()),zoom:zoomRef.current,pinched:true};
-            setFocus(null);
+            exposureDrag.current=false;setExposureDragging(false);clearTimeout(focusTimer.current);
+            // Pinch never changes the last tapped focus point.
         }
     };
     const pointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
         if (!points.current.has(e.pointerId)) return;
         points.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
         const g = gesture.current;
-        if (points.current.size === 2 && g?.pinched) setCameraZoom(g.zoom*distance()/g.distance);
+        if(points.current.size===2&&g?.pinched){setCameraZoom(g.zoom*distance()/g.distance);return;}
+        if(!g||g.pinched||points.current.size!==1)return;
+        const dx=e.clientX-g.x,dy=e.clientY-g.y;
+        if(Math.hypot(dx,dy)>=9)g.moved=true;
+        if(!native||!exposureAvailable)return;
+        if(!g.exposing&&Math.abs(dy)>9&&Math.abs(dy)>Math.abs(dx)*1.15){
+            g.exposing=true;exposureDrag.current=true;setExposureDragging(true);clearTimeout(focusTimer.current);
+            // Exposure is independent of focus: restore only the last tapped marker.
+            // Without a prior tap, show the standalone exposure slider, never invent a focus point.
+            if(focusAnchor.current)setFocus(focusAnchor.current);
+        }
+        if(g.exposing){clearTimeout(focusTimer.current);updateExposure(g.exposureStart-dy*(exposureRef.current.max-exposureRef.current.min)/240);}
+
     };
     const pointerEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
         if (!points.current.has(e.pointerId)) return;
@@ -159,8 +308,10 @@ export default function Stage() {
         points.current.delete(e.pointerId);
         if (!points.current.size) {
             gesture.current = null;
-            if (e.type === 'pointerup' && g && !g.pinched && performance.now()-g.time < 400 && Math.hypot(e.clientX-g.x,e.clientY-g.y)<10)
+            if(g?.exposing){exposureDrag.current=false;setExposureDragging(false);hideFocusLater();return;}
+            if(e.type==='pointerup'&&g&&!g.pinched&&!g.moved&&!g.slider&&performance.now()-g.time<400&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<9)
                 void focusAt(e.clientX,e.clientY);
+            else hideFocusLater();
         }
     };
 
@@ -205,22 +356,51 @@ export default function Stage() {
                         autoPlay
                         playsInline
                         muted
-                        className={showVideo ? 'camera-live' : 'camera-hidden'}
+                        data-switching={cameraStatus==='starting'?'true':'false'}
+                        className={showVideo&&!native ? 'camera-live' : 'camera-hidden'}
                     />
                     </div>
                     {showVideo && <LiveOverlay videoRef={videoRef} frameRef={viewfinderRef} settings={settings} active={state.activeModal==='none' && !state.importProgress && !state.downloadProgress}/>}
 
-                    {hintText && (
+                    {transition&&<div ref={transitionRef} className="camera-switch-transition" aria-hidden="true">
+                        {transition.dataUrl?<img src={transition.dataUrl} alt="" style={{transform:'scale('+Math.max(1.04,transition.native?1.04:transition.zoom*1.04)+')'+(transition.mirror?' scaleX(-1)':'')}}/>:<span className="camera-switch-spinner"/>}
+                    </div>}
+                    {hintText && !(transition&&cameraStatus==='starting') && (
                         <div className="viewfinder-hint">
                             {hintText}
                         </div>
                     )}
 
                     <div ref={flashRef} className="camera-flash" aria-hidden="true" />
+                    <div ref={captureProgressRef} className="capture-progress" data-phase="idle" aria-hidden="true" role="progressbar" aria-label="กำลังบันทึกภาพ">
+                        <svg viewBox="0 0 48 48" aria-hidden="true">
+                            <circle className="capture-progress-track" cx="24" cy="24" r="19"/>
+                            <circle className="capture-progress-arc" cx="24" cy="24" r="19" pathLength="100"/>
+                            <path className="capture-progress-check" d="M17 24l5 5 9-10"/>
+                        </svg>
+                    </div>
                     {showVideo && focus && <span className="camera-focus-ring" aria-label="กำลังโฟกัส" style={{left:focus.x,top:focus.y}} />}
+                    {showVideo&&(focus||exposureDragging)&&native&&exposureAvailable&&(()=>{
+                        const frame=viewfinderRef.current;
+                        const fw=frame?.clientWidth??0,fh=frame?.clientHeight??0;
+                        const anchor=focus??focusAnchor.current;
+                        const left=anchor?Math.max(19,Math.min(fw-19,anchor.x>fw-80?anchor.x-49:anchor.x+49)):Math.max(19,fw-32);
+                        const top=Math.max(57,Math.min(fh-57,anchor?.y??fh/2));
+                        const percent=(exposure.max-exposure.index)/(exposure.max-exposure.min)*100;
+                        const ev=exposure.index*exposure.step;
+                        return <div className={'camera-exposure'+(exposureDragging?' is-adjusting':'')} style={{left,top}}
+                            role="slider" tabIndex={0} aria-label="ชดเชยแสง" aria-orientation="vertical"
+                            aria-valuemin={exposure.min} aria-valuemax={exposure.max} aria-valuenow={exposure.index}
+                            aria-valuetext={(ev>0?'+':'')+ev.toFixed(1)+' EV'}
+                            onKeyDown={e=>{if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();updateExposure(exposure.index+(e.key==='ArrowUp'?1:-1));hideFocusLater();}}}>
+                            <span className="camera-exposure-track"><span className="camera-exposure-zero" style={{top:(exposure.max/(exposure.max-exposure.min))*100+'%'}}/>
+                                <span className="camera-exposure-thumb" style={{top:percent+'%'}}><Sun size={20}/></span></span>
+                            {exposureDragging&&<span className="camera-exposure-value">{(ev>0?'+':'')+ev.toFixed(1)+' EV'}</span>}
+                        </div>;
+                    })()}
                     {cameraOn && <CameraLensPicker inputs={cameraDevices} facing={facingMode} activeId={activeCameraId}
                         enabled={showVideo && state.activeModal === 'none' && !state.importProgress && !state.downloadProgress}
-                        onSelect={selectCamera}/>}
+                        onSelect={manualSelect}/>}
                     {showVideo && <button className="camera-zoom-indicator" type="button" aria-label={`ซูม ${zoom.toFixed(1)} เท่า · แตะเพื่อเปลี่ยนระดับ`} title="เปลี่ยนระดับซูม" onClick={cycleZoom}>{zoom.toFixed(1)}×</button>}
 
                 </div>

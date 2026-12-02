@@ -1,3 +1,4 @@
+import { nativeDimensions } from '../../lib/nativeCamera';
 import { memo, useLayoutEffect, useRef, type RefObject } from 'react';
 import { calculateCaptureCrop, drawOverlayLayer, ensureOverlayFontReady, getLiveOutputGeometry, getPhotoOverlay, overlayFontSize } from '../../lib/canvas';
 import type { Settings } from '../../types';
@@ -32,9 +33,10 @@ export default memo(function LiveOverlay({videoRef,frameRef,settings,active}:Pro
             if(!fw||!fh)return;
             const geometry=getLiveOutputGeometry(fw,fh,settings);
             layout(output,geometry.output);layout(source,geometry.source);
-            if(!visible()||!fontsReady||!video.videoWidth||!video.videoHeight)return;
+            const native=nativeDimensions(video);const width=native.width||video.videoWidth,height=native.height||video.videoHeight;
+            if(!visible()||!fontsReady||!width||!height)return;
             // Use the unzoomed frame as the stable overlay reference. Only video zooms.
-            const crop=calculateCaptureCrop(video.videoWidth,video.videoHeight,fw,fh,1);
+            const crop=calculateCaptureCrop(width,height,fw,fh,1);
             const ow=settings.outputMode==='original'?crop.outW:settings.presetSize.w;
             const oh=settings.outputMode==='original'?crop.outH:settings.presetSize.h;
             // Cap density and surface dimensions on low-end devices.

@@ -279,7 +279,7 @@
     background: var(--text-primary);
     border: 4px solid var(--accent);
     position: relative;
-    transition: all var(--transition-fast);
+    transition: transform var(--transition-fast), opacity var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .shutter-btn::after {
@@ -288,7 +288,7 @@
     inset: 4px;
     background: var(--text-primary);
     border-radius: 50%;
-    transition: all var(--transition-fast);
+    transition: transform var(--transition-fast), opacity var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .shutter-btn:hover:not(:disabled)::after {
@@ -1182,3 +1182,118 @@ button { touch-action: manipulation; }
 .camera-capability-list { display:grid; gap:8px; margin:10px 0; }
 .camera-capability-item { padding:10px; border-radius:10px; background:var(--bg-tertiary); display:grid; gap:3px; overflow-wrap:anywhere; }
 .camera-capability-item small { color:var(--text-secondary); font-size:12px; line-height:1.4; }
+
+/* Preview surfaces are composited; no layout animation on swipe or pinch. */
+.preview-slide { contain:layout paint; }
+.preview-slide .preview-placeholder { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.preview-slide canvas { position:relative; }
+.preview-slide .active-preview-canvas { will-change:transform; transform-origin:center; }
+.preview-sheet { will-change:transform; }
+.preview-track { contain:layout style; }
+
+/* Native preview aperture; WebView retains input and overlay ownership. */
+html.native-camera-visible,html.native-camera-visible body,html.native-camera-visible #root,
+html.native-camera-visible .app,html.native-camera-visible .stage,
+html.native-camera-visible .viewfinder-container,html.native-camera-visible .viewfinder {background:transparent!important;}
+html.native-camera-visible .topbar,html.native-camera-visible .bottom-controls {background:var(--bg-primary);}
+
+/* CameraX exposure compensation. */
+.camera-exposure { position:absolute;z-index:6;width:38px;height:104px;transform:translate(-50%,-50%);touch-action:none;display:grid;place-items:center;outline:none; }
+.camera-exposure-track { position:relative;display:block;width:2px;height:86px;background:#ffffff80;border-radius:3px;box-shadow:0 0 3px #0006; }
+.camera-exposure-zero { position:absolute;left:-4px;width:10px;height:1px;background:#fff9; }
+.camera-exposure-thumb { position:absolute;left:50%;transform:translate(-50%,-50%);color:#ffe08a;background:#191919b3;border-radius:50%;display:grid;place-items:center;width:28px;height:28px;box-shadow:0 1px 4px #0004; }
+.camera-exposure-value { position:absolute;top:-19px;left:50%;transform:translateX(-50%);white-space:nowrap;border-radius:10px;background:#141414bb;color:#ffe08a;font-size:11px;padding:3px 7px;font-variant-numeric:tabular-nums; }
+.camera-exposure:focus-visible .camera-exposure-thumb { outline:2px solid white; }
+
+/* Shared popup visual system. Keep existing layout and gesture contracts. */
+:root {
+    --popup-surface:var(--bg-secondary);
+    --popup-border:var(--border-light);
+    --popup-radius:20px;
+    --popup-sheet-radius:24px;
+    --popup-menu-radius:14px;
+    --popup-scrim:rgba(0,0,0,.66);
+    --popup-shadow:0 12px 40px #0005;
+    --popup-ease:cubic-bezier(.2,.8,.2,1);
+}
+.modal-backdrop,.datetime-picker-backdrop,.download-progress-backdrop,.confirm-backdrop {background:var(--popup-scrim);animation:fadeIn 160ms ease-out;}
+.modal-backdrop.preview-modal {background:var(--popup-scrim);}
+.modal-content,.datetime-picker,.download-progress-dialog,.confirm-card {
+    background:var(--popup-surface);color:var(--text-primary);
+    border:1px solid var(--popup-border);border-radius:var(--popup-radius);box-shadow:var(--popup-shadow);
+}
+.modal-backdrop:not(.preview-modal)>.modal-content,.datetime-picker,.download-progress-dialog,.confirm-card {animation:confirm-in 190ms var(--popup-ease) both;}
+.preview-modal .preview-sheet {border-radius:var(--popup-sheet-radius) var(--popup-sheet-radius) 0 0;border-color:var(--popup-border);border-bottom:0;box-shadow:0 -8px 32px #0004;}
+.modal-header h2,.datetime-picker-header h3,.confirm-card h2,.download-progress-dialog strong {font-size:17px;font-weight:700;line-height:1.4;}
+.modal-header,.datetime-picker-header {border-color:var(--border);}
+.modal-footer .btn,.datetime-picker-actions .btn,.confirm-actions .btn,.trash-reminder-actions .btn,.download-progress-dialog>.btn {min-height:44px;border-radius:12px;}
+.modal-header .icon-btn {border-radius:12px;}
+.download-progress-dialog {width:min(100%,340px);padding:20px;gap:12px;text-align:center;}
+.download-progress-dialog p {font-size:13px;line-height:1.65;color:var(--text-secondary);}
+.download-progress-dialog .loading-spinner.large {width:44px;height:44px;border-width:3px;border-color:var(--border-light);border-top-color:var(--accent);}
+.download-progress-track {height:5px;}
+.trash-reminder-actions {display:grid;grid-template-columns:1fr 1fr;width:100%;gap:8px;margin-top:8px;}
+.topbar-more-panel,.camera-lens-dropdown,.selection-menu {background:var(--popup-surface);color:var(--text-primary);border:1px solid var(--popup-border);border-radius:var(--popup-menu-radius);box-shadow:var(--popup-shadow);padding:5px;}
+.topbar-more-panel button,.camera-lens-option,.selection-menu button {border-radius:9px;min-height:44px;}
+.toast.success,.toast.error,.toast.info,.toast.exported {background:var(--popup-surface);color:var(--text-primary);border:1px solid var(--popup-border);border-radius:var(--popup-menu-radius);box-shadow:var(--popup-shadow);font-weight:500;padding:10px 14px;}
+.toast.success .ui-icon {color:var(--accent);}
+.toast.error .ui-icon {color:var(--danger);}
+.toast.info .ui-icon,.toast.exported .ui-icon {color:var(--info);}
+.toast .ui-icon {flex-shrink:0;}
+/* Capture feedback: indeterminate until persistence succeeds; no fake percentage. */
+.capture-progress {position:absolute;z-index:8;left:50%;top:50%;width:54px;height:54px;transform:translate(-50%,-50%);pointer-events:none;display:grid;place-items:center;border-radius:50%;background:#0003;color:white;opacity:1;}
+.capture-progress[data-phase=idle] {display:none;}
+.capture-progress svg {width:48px;height:48px;overflow:visible;}
+.capture-progress-track,.capture-progress-arc {fill:none;stroke-width:2.5;}
+.capture-progress-track {stroke:#ffffff50;}
+.capture-progress-arc {stroke:currentColor;stroke-linecap:round;stroke-dasharray:30 100;transform-origin:50% 50%;transform:rotate(-90deg);animation:capture-progress-spin .75s linear infinite;}
+.capture-progress[data-phase=saving] .capture-progress-arc {stroke:var(--accent);}
+.capture-progress[data-phase=complete] .capture-progress-arc {animation:none;stroke:var(--accent);stroke-dasharray:100 100;}
+.capture-progress-check {fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;opacity:0;}
+.capture-progress[data-phase=complete] .capture-progress-check {opacity:1;}
+@keyframes capture-progress-spin {to {transform:rotate(270deg);}}
+@media(prefers-reduced-motion:reduce) {
+    .capture-progress-arc {animation:none;}
+    .modal-backdrop,.datetime-picker-backdrop,.download-progress-backdrop,.confirm-backdrop,.modal-backdrop:not(.preview-modal)>.modal-content,.datetime-picker,.download-progress-dialog,.confirm-card,.toast {animation:none;}
+}
+
+/* Production camera settings and app-owned capture mode dialog. */
+.camera-engine-summary,.camera-mode-trigger,.camera-mode-option {display:flex;align-items:center;gap:12px;min-width:0;}
+.camera-engine-summary {padding:12px 10px;background:var(--bg-tertiary);border:1px solid var(--border);border-radius:12px;margin:10px 0 6px;}
+.camera-setting-symbol {display:grid;place-items:center;width:40px;height:40px;flex:0 0 40px;border-radius:12px;background:var(--accent-dim);color:var(--accent);}
+.camera-setting-copy {display:flex;flex:1;min-width:0;flex-direction:column;gap:4px;text-align:left;}
+.camera-setting-copy strong {font-size:14px;font-weight:600;color:var(--text-primary);}
+.camera-setting-copy small {font-size:12px;line-height:1.5;color:var(--text-secondary);}
+.camera-engine-state {font-size:11px;color:var(--text-secondary);white-space:nowrap;}
+.camera-engine-state.ready {color:var(--accent);}
+.camera-engine-toggle {padding:4px 2px;}
+.camera-switch {width:46px;height:28px;border-radius:999px;background:var(--bg-tertiary);border:1px solid var(--border-light);padding:3px;flex:none;display:flex;align-items:center;}
+.camera-switch span {width:20px;height:20px;border-radius:50%;background:var(--text-secondary);transition:transform 180ms var(--popup-ease);}
+.camera-switch.on {background:var(--accent);border-color:var(--accent);}
+.camera-switch.on span {transform:translateX(18px);background:#0a0a0a;}
+.camera-mode-trigger {width:100%;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--bg-tertiary);margin:12px 0;color:var(--text-secondary);}
+.camera-info-details {border-top:1px solid var(--border);margin-top:12px;}
+.camera-info-details summary {list-style:none;display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:46px;cursor:pointer;font-size:13px;}
+.camera-info-details summary::-webkit-details-marker {display:none;}
+.camera-info-count {display:flex;align-items:center;gap:6px;color:var(--text-secondary);font-size:12px;}
+.camera-info-details[open] summary svg {transform:rotate(180deg);}
+.camera-info-body {padding-bottom:6px;}
+.camera-rescan {width:100%;margin-top:8px;}
+.camera-mode-card {width:min(100%,360px);}
+.camera-mode-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px;}
+.camera-mode-heading h2 {margin:0;}
+.camera-mode-heading .icon-btn {width:34px;height:34px;}
+.camera-mode-options {display:grid;gap:8px;}
+.camera-mode-option {text-align:left;padding:12px;width:100%;border-radius:12px;border:1px solid var(--border);background:var(--bg-tertiary);}
+.camera-mode-option.selected {border-color:var(--accent);background:var(--accent-dim);}
+.camera-mode-option:not(.selected) .camera-setting-symbol {background:var(--bg-elevated);color:var(--text-secondary);}
+.camera-mode-check {color:var(--accent);flex-shrink:0;}
+.camera-mode-cancel {width:100%;margin-top:16px;min-height:44px;border-radius:12px;}
+.camera-mode-option:focus-visible,.camera-mode-trigger:focus-visible,.camera-switch:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
+
+/* Lens/facing transition: retain a small camera-only snapshot until the new preview is ready. */
+.camera-switch-transition {position:absolute;inset:0;z-index:2;overflow:hidden;background:#202321;display:grid;place-items:center;pointer-events:none;}
+.camera-switch-transition img {width:100%;height:100%;object-fit:cover;filter:blur(12px);animation:camera-switch-blur 160ms ease-out both;}
+@keyframes camera-switch-blur {from{filter:blur(0px);}to{filter:blur(12px);}}
+.camera-switch-spinner {width:30px;height:30px;border-radius:50%;border:2px solid #ffffff30;border-top-color:#ffffffb0;animation:loadingSpin .8s linear infinite;}
+@media(prefers-reduced-motion:reduce){.camera-switch-transition img,.camera-switch-spinner{animation:none;}}

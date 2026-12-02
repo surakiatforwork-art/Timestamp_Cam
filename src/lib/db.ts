@@ -20,6 +20,7 @@ interface PhotoStoragePlugin {
         ids?: string[];
         record?: StoredMetadata;
         image?: string;
+        nativePath?: string;
         mime?: string;
         updates?: Partial<StoredMetadata>;
         trash?: boolean;
@@ -99,14 +100,13 @@ async function readPhoto(id: string): Promise<PhotoRecord | TrashRecord | undefi
     const result = await storage.execute({ operation: 'read', id });
     if (!result.record) return undefined;
     if (!result.image) throw new Error(`Missing image data: ${id}`);
-    const binary = atob(result.image);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-    return { ...result.record, baseBlob: new Blob([bytes], { type: result.mime }) };
+    return { ...result.record, baseBlob: decodeBlob(result.image,result.mime??'image/jpeg') };
 }
 
 type LibraryTrash = LibraryRecord & {deletedAtISO:string};
 function decodeBlob(value:string, mime:string):Blob {
+    const native=Uint8Array as typeof Uint8Array & {fromBase64?:(value:string)=>Uint8Array};
+    if(native.fromBase64)return new Blob([native.fromBase64(value)],{type:mime});
     const binary=atob(value), bytes=new Uint8Array(binary.length);
     for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
     return new Blob([bytes],{type:mime});
@@ -165,6 +165,13 @@ export async function getAllTrash(onProgress?: LoadProgress, signal?: AbortSigna
     }
     const { ids = [] } = await storage.execute({ operation: 'list', trash: true });
     return await readPhotos(ids, onProgress, signal) as LibraryTrash[];
+}
+
+export async function addNativePhoto(record:Omit<PhotoRecord,'baseBlob'>,nativePath:string):Promise<LibraryRecord>{
+    if(!isAndroid)throw Error('Native photo storage unavailable');
+    await initializePhotoStorage();
+    const result=await storage.execute({operation:'add',record,nativePath,mime:'image/jpeg'});
+    return {...record,thumbnailBlob:result.thumbnail?decodeBlob(result.thumbnail,'image/jpeg'):undefined};
 }
 
 export async function addPhoto(photo: PhotoRecord): Promise<LibraryRecord> {

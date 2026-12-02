@@ -47,6 +47,49 @@ export function hasAdditionalWebInputs(inputs: CameraInput[]): boolean {
     const back = inputs.filter(i=>i.facing==='environment').length;
     return front>1 || back>1;
 }
+// Chromium indexed camera labels are not Camera2 IDs. Require a complete,
+// side-consistent mapping; unsupported inventories retain the original labels.
+export function enrichCameraInputs(inputs: CameraInput[], inventory: CameraInventory | null): CameraInput[] {
+    if (!inventory || inventory.warnings.length || inputs.length !== inventory.publicIds.length) return inputs;
+    const mapped = inputs.map(input => {
+        const m = /^camera(2)? (\d+), facing (front|back)$/i.exec(input.sourceLabel || '');
+        if (!m) return null;
+        const index = Number(m[2]);
+        const id = inventory.publicIds[index];
+        const meta = inventory.cameras.find(c => c.id === id && c.facing === input.facing);
+        return meta ? { input, meta } : null;
+    });
+    if (mapped.some(m => !m) || new Set(mapped.map(m => m?.meta.id)).size !== inputs.length) return inputs;
+    return inputs.map(input => {
+        const pair = mapped.find(m => m?.input.id === input.id);
+        if (!pair) return input;
+        const eq = equivalentFocalLength(pair.meta);
+        if (eq === null || pair.meta.physicalIds.length) return input;
+        const side = mapped.filter(m => m?.meta.facing === input.facing && !m?.meta.physicalIds.length).map(m => equivalentFocalLength(m!.meta)).filter((n): n is number => n !== null);
+        const main = side.filter(n => n >= 20 && n <= 35).sort((a,b)=>Math.abs(a-27)-Math.abs(b-27))[0] ?? Math.min(...side);
+        if (!Number.isFinite(main) || main <= 0) return input;
+        const ratio = Math.abs(eq-main)<0.01 ? 1 : Math.round(eq/main*10)/10;
+        return {...input, nativeId:pair.meta.id, equivalentFocalMm:eq, opticalZoom: ratio};
+    });
+}
+export function primaryInput(inputs: CameraInput[], facing: CameraFacing): CameraInput | undefined {
+    return inputs.find(i => i.facing===facing && i.opticalZoom===1);
+}
+// The startup policy is separate from the 1x optical reference. Use exact
+// equivalent focal length, not a rounded zoom ratio or the camera ID/order.
+export function widestInput(inputs: CameraInput[], facing: CameraFacing): CameraInput | undefined {
+    return inputs.filter(i=>i.facing===facing && Number.isFinite(i.equivalentFocalMm) && i.equivalentFocalMm!>0)
+        .sort((a,b)=>a.equivalentFocalMm!-b.equivalentFocalMm!)[0];
+}
+export function zoomInput(inputs: CameraInput[], facing: CameraFacing, zoom: number, current: string | null): CameraInput | undefined {
+    const candidates=inputs.filter(i=>i.facing===facing && i.opticalZoom && i.opticalZoom>0).sort((a,b)=>a.opticalZoom!-b.opticalZoom!);
+    const active=candidates.find(i=>i.id===current);
+    if(!candidates.length || !active)return undefined;
+    const desired=[...candidates].reverse().find(i=>i.opticalZoom!<=zoom+0.0001)??candidates[0];
+    if(desired.opticalZoom!<active.opticalZoom! && zoom>=active.opticalZoom!-0.06)return active;
+    return desired;
+}
+export function currentCameraInventory(): CameraInventory | null { return state.inventory; }
 export function nativeCandidate(inventory: CameraInventory | null, webInputs: CameraInput[]): boolean {
     if (!inventory || inventory.warnings.length) return false;
     const count = inventory.cameras.filter(c=>c.facing==='environment').length;

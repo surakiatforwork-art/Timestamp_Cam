@@ -32,7 +32,7 @@ public final class CameraCapabilitiesPlugin extends Plugin {
     private static final long TTL=7L*24*60*60*1000;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private SharedPreferences cache(){return getContext().getSharedPreferences("camera_capabilities_v1",Context.MODE_PRIVATE);}
-    private String cacheKey(){return SCHEMA+"|"+Build.FINGERPRINT+"|"+Build.VERSION.SDK_INT+"|"+Build.VERSION.INCREMENTAL;}
+    private String cacheKey(){return SCHEMA+"|ordered-v2|"+Build.FINGERPRINT+"|"+Build.VERSION.SDK_INT+"|"+Build.VERSION.INCREMENTAL;}
     private static void number(JSONObject o,String key,Number n)throws Exception {
         if(n!=null && Double.isFinite(n.doubleValue()))o.put(key,n);
     }
@@ -115,7 +115,7 @@ public final class CameraCapabilitiesPlugin extends Plugin {
                 if(manager==null)throw new IllegalStateException("Camera service unavailable");
                 JSONArray cameras=new JSONArray(),physical=new JSONArray(),warnings=new JSONArray();
                 String[] ids=manager.getCameraIdList();
-                Arrays.sort(ids);
+                // Preserve CameraManager enumeration order for indexed Chromium labels.
                 for(String id:ids){
                     try{
                         CameraCharacteristics c=manager.getCameraCharacteristics(id);

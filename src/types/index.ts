@@ -29,6 +29,7 @@ export interface PhotoRecord {
     timeMode: 'now' | 'custom';
     timeValueISO: string;
     sourceName: string;
+    // Capture provenance: the stored pixels are already mirrored. Never flip again at render time.
     fromFrontMirror: boolean;
     locationLatitude?: number | null;
     locationLongitude?: number | null;
@@ -68,7 +69,7 @@ export type OverlayFontFamily =
     | `device:${string}`;
 
 export type CameraFacing = 'environment' | 'user';
-export interface CameraInput { id: string; label: string; facing?: CameraFacing; sourceLabel?: string }
+export interface CameraInput { id: string; label: string; facing?: CameraFacing; sourceLabel?: string; opticalZoom?: number; equivalentFocalMm?: number; nativeId?: string }
 export interface CameraLensPreference { id: string; label: string }
 export type CameraLensPreferences = Record<CameraFacing, CameraLensPreference | null>;
 
@@ -80,6 +81,9 @@ export interface Settings {
     cameraDeviceId: string | null;
     cameraFacingMode: CameraFacing;
     cameraLensPreferences: CameraLensPreferences;
+    cameraEngine: "webview" | "native";
+    nativeCaptureMode: "instant" | "quality";
+    nativeLensPreferences: CameraLensPreferences;
 
     // Time
     globalTimeMode: 'now' | 'custom';

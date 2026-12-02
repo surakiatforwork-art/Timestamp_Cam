@@ -60,6 +60,7 @@ public class MainActivity extends BridgeActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (!hasFocus) heldShutterKeys.clear();
+        else requestUpTo120Hz();
     }
 
     private static final int PERMISSION_REQUEST_CODE = 100;
@@ -72,6 +73,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(DeviceFeedbackPlugin.class);
         registerPlugin(OverlayFontsPlugin.class);
         registerPlugin(CameraCapabilitiesPlugin.class);
+        registerPlugin(NativeCameraLabPlugin.class);
+        registerPlugin(NativeCameraPlugin.class);
         registerPlugin(PhotoStoragePlugin.class);
         registerPlugin(SharedImagesPlugin.class);
         super.onCreate(savedInstanceState);
@@ -157,21 +160,34 @@ public class MainActivity extends BridgeActivity {
         if (display == null) return;
         final Display.Mode current = display.getMode();
         Display.Mode best = null;
+        Display.Mode above120 = null;
         for (Display.Mode mode : display.getSupportedModes()) {
             if (mode.getPhysicalWidth() != current.getPhysicalWidth() ||
                 mode.getPhysicalHeight() != current.getPhysicalHeight()) continue;
             final float hz = mode.getRefreshRate();
-            if (hz > 120.5f || hz <= 60.5f) continue;
+            if (hz > 120.5f) {
+                if (above120 == null || hz < above120.getRefreshRate()) above120 = mode;
+                continue;
+            }
+            if (hz <= 60.5f) continue;
             if (best == null || hz > best.getRefreshRate()) best = mode;
         }
+        if (above120 != null && (best == null || best.getRefreshRate() < 119.5f)) best = above120;
         if (best == null) {
             Log.d("TimestampRefresh", "No high-refresh mode; system default");
             return;
         }
         final WindowManager.LayoutParams params = getWindow().getAttributes();
-        if (params.preferredDisplayModeId != best.getModeId()) {
+        // Prefer the intended rate on modern Android, while retaining the mode
+        // request for older OEM implementations. The system remains in control.
+        if (params.preferredDisplayModeId != best.getModeId() ||
+            Math.abs(params.preferredRefreshRate - best.getRefreshRate()) > .1f) {
             params.preferredDisplayModeId = best.getModeId();
+            params.preferredRefreshRate = best.getRefreshRate();
             getWindow().setAttributes(params);
+        }
+        if (Build.VERSION.SDK_INT >= 35 && getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().setRequestedFrameRate(best.getRefreshRate());
         }
         Log.d("TimestampRefresh", "Requested " + best.getRefreshRate() + " Hz (mode " +
             best.getModeId() + "), actual timing is Android-controlled");

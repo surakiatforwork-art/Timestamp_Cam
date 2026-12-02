@@ -17,6 +17,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONObject;
 import org.json.JSONArray;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -171,7 +173,15 @@ public class PhotoStoragePlugin extends Plugin {
                 id = record.getString("id");
                 if (id == null || id.isEmpty()) throw new IllegalArgumentException("Missing photo ID");
                 if (operation.equals("import") && readMetadata(db, id) != null) break;
-                byte[] bytes = Base64.decode(call.getString("image", ""), Base64.DEFAULT);
+                byte[] bytes;
+                String nativePath=call.getString("nativePath","");
+                if(operation.equals("add")&&!nativePath.isEmpty()){
+                    File file=new File(nativePath).getCanonicalFile();
+                    if(!getContext().getCacheDir().getCanonicalFile().equals(file.getParentFile())||!file.getName().startsWith("timestamp-native-")||!file.getName().endsWith(".jpg")||file.length()<=0||file.length()>64L*1024*1024)throw new IllegalArgumentException("Invalid native capture");
+                    try(FileInputStream in=new FileInputStream(file);ByteArrayOutputStream out=new ByteArrayOutputStream((int)file.length())){
+                        byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1)out.write(buffer,0,n);bytes=out.toByteArray();
+                    }
+                }else bytes=Base64.decode(call.getString("image", ""), Base64.DEFAULT);
                 if (bytes.length == 0) throw new IllegalArgumentException("Empty photo");
                 ContentValues values = new ContentValues();
                 values.put("id", id);

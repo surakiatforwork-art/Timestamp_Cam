@@ -1,3 +1,4 @@
+import { encodeCaptureJpeg } from './captureEncoder';
 import { getOriginalBlob } from './db';
 import type { LocationDetails, OverlayFontFamily, OverlayFrame, OverlayTextAlignment, Photo, Settings, TimestampFormat } from '../types';
 import { formatDMS, formatTimestamp } from './format';
@@ -284,10 +285,14 @@ export function getLiveOutputGeometry(vfW:number,vfH:number,settings:Settings) {
 export async function renderPhotoToCanvas(
     photo: Photo,
     settings: Settings,
-    maxPreviewSize?: number
+    maxPreviewSize?: number,
+    beforePreviewDraw?:()=>Promise<void>
 ): Promise<HTMLCanvasElement> {
     // Create image from blob
-    const img = await createImageBitmap(await getOriginalBlob(photo));
+    const original=await getOriginalBlob(photo);
+    const longest=Math.max(photo.width,photo.height);
+    const decodeScale=maxPreviewSize&&longest>maxPreviewSize*2?maxPreviewSize*2/longest:1;
+    const img=decodeScale<1?await createImageBitmap(original,{resizeWidth:Math.max(1,Math.round(photo.width*decodeScale)),resizeHeight:Math.max(1,Math.round(photo.height*decodeScale)),resizeQuality:'high'}):await createImageBitmap(original);
 
     let outputW: number, outputH: number;
 
@@ -308,6 +313,7 @@ export async function renderPhotoToCanvas(
         }
     }
 
+    if(beforePreviewDraw)await beforePreviewDraw();
     const canvasW = Math.round(outputW * scale);
     const canvasH = Math.round(outputH * scale);
 
@@ -322,16 +328,9 @@ export async function renderPhotoToCanvas(
 
     // Draw image
     if (settings.outputMode === 'original') {
-        // Original: draw full image
-        if (photo.fromFrontMirror) {
-            ctx.save();
-            ctx.translate(canvasW, 0);
-            ctx.scale(-1, 1);
-            ctx.drawImage(img, 0, 0, canvasW, canvasH);
-            ctx.restore();
-        } else {
-            ctx.drawImage(img, 0, 0, canvasW, canvasH);
-        }
+        // Capture already stores the final orientation, including front-camera mirroring.
+        // fromFrontMirror is provenance, not a render-time transform.
+        ctx.drawImage(img, 0, 0, canvasW, canvasH);
     } else {
         // Preset: contain or cover
         const imgRatio = img.width / img.height;
@@ -370,15 +369,7 @@ export async function renderPhotoToCanvas(
             drawH = canvasH;
         }
 
-        if (photo.fromFrontMirror) {
-            ctx.save();
-            ctx.translate(canvasW, 0);
-            ctx.scale(-1, 1);
-            ctx.drawImage(img, srcX, srcY, srcW, srcH, canvasW - drawX - drawW, drawY, drawW, drawH);
-            ctx.restore();
-        } else {
-            ctx.drawImage(img, srcX, srcY, srcW, srcH, drawX, drawY, drawW, drawH);
-        }
+        ctx.drawImage(img, srcX, srcY, srcW, srcH, drawX, drawY, drawW, drawH);
     }
 
     img.close();
@@ -467,7 +458,7 @@ export function captureFromVideo(
     const canvas = document.createElement('canvas');
     canvas.width = outW;
     canvas.height = outH;
-    const ctx = canvas.getContext('2d')!;
+    const ctx = canvas.getContext('2d',{alpha:false,willReadFrequently:false})!;
 
     if (isFrontCamera) {
         // Mirror for front camera
@@ -477,13 +468,7 @@ export function captureFromVideo(
 
     ctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
 
-    const blobPromise = new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob(
-            (b) => { canvas.width = 0; canvas.height = 0; b ? resolve(b) : reject(new Error('Failed to capture')); },
-            'image/jpeg',
-            0.92
-        );
-    });
+    const blobPromise = encodeCaptureJpeg(canvas, 0.92);
 
     return { blob: blobPromise, width: outW, height: outH };
 }

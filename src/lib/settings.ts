@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import type { Settings, PresetSize, CameraLensPreference, CameraLensPreferences } from '../types';
 
 const SETTINGS_KEY = 'timestamp-settings';
@@ -20,6 +21,9 @@ export const DEFAULT_SETTINGS: Settings = {
     cameraDeviceId: null,
     cameraFacingMode: 'environment',
     cameraLensPreferences: { environment: null, user: null },
+    cameraEngine: Capacitor.getPlatform()==="android"?"native":"webview",
+    nativeCaptureMode: "instant",
+    nativeLensPreferences: { environment: null, user: null },
     globalTimeMode: 'now',
     globalCustomTime: new Date().toISOString(),
     timestampFormat: 'sample-overlay',
@@ -72,7 +76,7 @@ export function loadSettings(): Settings {
             const preferences:CameraLensPreferences={environment:valid(parsed.cameraLensPreferences?.environment),user:valid(parsed.cameraLensPreferences?.user)};
             // Migrate the previous single selection only when the per-side store does not exist.
             if(!parsed.cameraLensPreferences)preferences[facing]=valid({id:parsed.cameraDeviceId,label:''});
-            return { ...DEFAULT_SETTINGS, ...parsed, cameraDeviceId: preferences[facing]?.id??null, cameraFacingMode: facing, cameraLensPreferences:preferences, globalTimeMode: 'now', locationMode: parsed.locationMode ?? (parsed.latitude != null && parsed.longitude != null ? 'manual' : 'gps') };
+            return { ...DEFAULT_SETTINGS, ...parsed, cameraDeviceId: preferences[facing]?.id??null, cameraFacingMode: facing, cameraLensPreferences:preferences, cameraEngine:Capacitor.getPlatform()!=="android"?"webview":parsed.cameraEngine==="webview"?"webview":"native", nativeCaptureMode:parsed.nativeCaptureMode==="quality"?"quality":"instant", nativeLensPreferences:{environment:valid(parsed.nativeLensPreferences?.environment),user:valid(parsed.nativeLensPreferences?.user)}, globalTimeMode: 'now', locationMode: parsed.locationMode ?? (parsed.latitude != null && parsed.longitude != null ? 'manual' : 'gps') };
         }
     } catch (e) {
         console.error('Failed to load settings:', e);

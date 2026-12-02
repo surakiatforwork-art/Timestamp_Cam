@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { nativeCamera,nativeDimensions,nativeEnabled,takeNativeJpeg } from '../lib/nativeCamera';
 import { calculateCaptureCrop, captureFromVideo, processImportedImage } from '../lib/canvas';
 import { generateId } from '../lib/format';
 import { snapshotLiveLocation } from '../lib/liveLocation';
@@ -8,7 +9,7 @@ import { vibrateForCapture } from '../lib/deviceFeedback';
 import type { PhotoRecord } from '../types';
 
 export function useCapture() {
-    const { state, dispatch, addPhoto, showToast } = useApp();
+    const { state, dispatch, addPhoto, addNativePhoto, showToast } = useApp();
     const lastVfDimensions = useRef({ width: 0, height: 0 });
     const captureInFlightRef = useRef(false);
     const [isCapturing, setIsCapturing] = useState(false);
@@ -21,7 +22,9 @@ export function useCapture() {
     // Capture from camera
     const capturePhoto = useCallback(
         async (video: HTMLVideoElement) => {
-            if (captureInFlightRef.current || !video.videoWidth || !video.videoHeight || video.readyState < 2) return;
+            const native=nativeEnabled(state.settings);const dims=native?nativeDimensions(video):{width:video.videoWidth,height:video.videoHeight};
+            if (captureInFlightRef.current || video.dataset.switching==='true' || !dims.width || !dims.height || (!native&&video.readyState < 2)) return;
+            const captureStarted=performance.now();
             captureInFlightRef.current = true;
             setIsCapturing(true);
             vibrateForCapture();
@@ -38,21 +41,24 @@ export function useCapture() {
             const isFrontCamera = state.facingMode === 'user';
 
             try {
-                const reference=calculateCaptureCrop(video.videoWidth,video.videoHeight,actualVfW,actualVfH,1);
-                const { blob, width, height } = captureFromVideo(
-                    video,
-                    actualVfW,
-                    actualVfH,
-                    isFrontCamera,
-                    Number(video.dataset.captureZoom ?? 1)
-                );
-
-                const baseBlob = await blob;
+                const reference=calculateCaptureCrop(dims.width,dims.height,actualVfW,actualVfH,1);
+                let nativePath:string|undefined;
+                let width:number,height:number,baseBlob:Blob|undefined;
+                if(native){
+                    const captured=await takeNativeJpeg(actualVfW/actualVfH,isFrontCamera,state.settings.nativeCaptureMode==='instant');
+                    if(captured.snapshotMs!==undefined)log('Instant preview snapshot: '+captured.snapshotMs+'ms');
+                    if(captured.sensorOffsetMs!==undefined)log('Sensor frame offset: '+captured.sensorOffsetMs.toFixed(1)+'ms');
+                    nativePath=captured.path;width=captured.width;height=captured.height;
+                }else{
+                    const captured=captureFromVideo(video,actualVfW,actualVfH,isFrontCamera,Number(video.dataset.captureZoom??1));
+                    width=captured.width;height=captured.height;baseBlob=await captured.blob;
+                }
+                window.dispatchEvent(new Event("timestamp-capture-saving"));
+                const encodeFinished=performance.now();
                 const now = capturedAt;
 
-                const record: PhotoRecord = {
+                const record: Omit<PhotoRecord,"baseBlob"> = {
                     id: generateId(),
-                    baseBlob,
                     width,
                     height,
                     overlayReferenceWidth: reference.outW,
@@ -66,9 +72,15 @@ export function useCapture() {
                     remark: state.settings.defaultRemark,
                 };
 
-                await addPhoto(record);
+                if(nativePath){
+                    try{await addNativePhoto(record,nativePath);}
+                    finally{void nativeCamera.release({path:nativePath}).catch(()=>{});}
+                }else if(baseBlob)await addPhoto({...record,baseBlob});
+                else throw Error('No captured image');
+                log(`Capture timing: encode ${Math.round(encodeFinished-captureStarted)}ms, save ${Math.round(performance.now()-encodeFinished)}ms, total ${Math.round(performance.now()-captureStarted)}ms`);
                 window.dispatchEvent(new CustomEvent('timestamp-capture-saved', { detail: { id: record.id, rect: sourceRect } }));
             } catch (e) {
+                window.dispatchEvent(new Event("timestamp-capture-failed"));
                 log(`Capture failed: ${e}`, 'error');
                 showToast('ถ่ายหรือบันทึกภาพไม่สำเร็จ กรุณาตรวจสอบพื้นที่ว่างในเครื่อง', 'error');
             } finally {
@@ -76,7 +88,7 @@ export function useCapture() {
                 setIsCapturing(false);
             }
         },
-        [state.facingMode, state.settings, addPhoto, showToast]
+        [state.facingMode, state.settings, addPhoto, addNativePhoto, showToast]
     );
 
     // Import from files
