@@ -43,7 +43,7 @@ export default function BottomControls() {
         return () => { window.removeEventListener('timestamp-picker-open', open); window.removeEventListener('timestamp-picker-close', close); };
     }, []);
     const handleCapture = async () => {
-        if (!cameraOn || !videoRef.current || cameraStatus !== 'ready' || isCapturing || state.activeModal !== "none" || pickerOpen || document.querySelector('.camera-lens-backdrop') || document.querySelector('.topbar-more-panel') || isConfirmOpen() || state.importProgress || state.downloadProgress) return;
+        if (!cameraOn || !videoRef.current || cameraStatus !== 'ready' || isCapturing || state.activeModal !== "none" || pickerOpen || document.querySelector('.camera-lens-dropdown') || document.querySelector('.topbar-more-panel') || isConfirmOpen() || state.importProgress || state.downloadProgress) return;
         await capturePhoto(videoRef.current);
     };
 

@@ -1,66 +1,78 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Camera, Check, ChevronDown, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, useId } from 'react';
+import { Camera, Check, ChevronUp } from 'lucide-react';
 import { useBackHandler } from '../../lib/backNavigation';
 import type { CameraInput, CameraFacing } from '../../types';
 
 type Props={inputs:CameraInput[];facing:CameraFacing;activeId:string|null;enabled:boolean;onSelect:(id:string)=>void};
 
 export default function CameraLensPicker({inputs,facing,activeId,enabled,onSelect}:Props){
-    // Unknown orientation must not be offered as a lens on either side.
     const lenses=inputs.filter(c=>c.facing===facing);
     const [open,setOpen]=useState(false);
+    const rootRef=useRef<HTMLDivElement>(null);
     const triggerRef=useRef<HTMLButtonElement>(null);
-    const sheetRef=useRef<HTMLDivElement>(null);
+    const listRef=useRef<HTMLDivElement>(null);
+    const menuId=useId();
     const side=facing==='user'?'กล้องหน้า':'กล้องหลัง';
     const activeIndex=lenses.findIndex(c=>c.id===activeId);
     const title=activeIndex>=0?'เลนส์ '+(activeIndex+1):'เลือกเลนส์';
     const visible=enabled&&lenses.length>1;
-    const dismiss=()=>{setOpen(false);triggerRef.current?.focus({preventScroll:true});};
-    useBackHandler(90,()=>{if(!open)return false;dismiss();return true;});
+    const expanded=open&&visible;
+    const dismiss=(focus=true)=>{setOpen(false);if(focus)triggerRef.current?.focus({preventScroll:true});};
+    useBackHandler(90,()=>{if(!expanded)return false;dismiss();return true;});
     useEffect(()=>{if(!visible)setOpen(false);},[visible]);
     useEffect(()=>{setOpen(false);},[facing,activeId]);
     useLayoutEffect(()=>{
-        if(!open||!visible)return;
+        if(!expanded)return;
         window.dispatchEvent(new Event('timestamp-picker-open'));
-        sheetRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus({preventScroll:true});
-        return ()=>{window.dispatchEvent(new Event('timestamp-picker-close'));};
-    },[open,visible]);
+        // Limit the anchored list to available space above the trigger, not screen height.
+        const updateSpace=()=>{
+            const root=rootRef.current,list=listRef.current,frame=root?.closest('.viewfinder');
+            if(!root||!frame||!list)return;
+            list.style.maxHeight=Math.max(40,root.getBoundingClientRect().top-frame.getBoundingClientRect().top-14)+'px';
+        };
+        updateSpace();
+        const observer=new ResizeObserver(updateSpace);
+        if(rootRef.current)observer.observe(rootRef.current);
+        const frame=rootRef.current?.closest('.viewfinder');
+        if(frame)observer.observe(frame);
+        listRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus({preventScroll:true});
+        const outside=(e:PointerEvent)=>{
+            if(!rootRef.current?.contains(e.target as Node))setOpen(false);
+        };
+        document.addEventListener('pointerdown',outside,true);
+        return ()=>{
+            observer.disconnect();
+            document.removeEventListener('pointerdown',outside,true);
+            window.dispatchEvent(new Event('timestamp-picker-close'));
+        };
+    },[expanded]);
     if(lenses.length<2)return null;
-    return <>
+    return <div ref={rootRef} className="camera-lens-picker" data-open={expanded}
+        onPointerDown={e=>e.stopPropagation()} onPointerMove={e=>e.stopPropagation()} onPointerUp={e=>e.stopPropagation()} onPointerCancel={e=>e.stopPropagation()}>
         <button ref={triggerRef} type="button" className="camera-lens-select" aria-label="เลือกเลนส์กล้อง"
-            title="เลือกเลนส์กล้อง" aria-expanded={open&&visible} aria-haspopup="dialog"
+            title="เลือกเลนส์กล้อง" aria-expanded={expanded} aria-haspopup="true" aria-controls={expanded?menuId:undefined}
             data-active-camera={activeId??''} disabled={!enabled}
             onClick={()=>setOpen(v=>!v)}>
-            <Camera className="ui-icon" aria-hidden="true"/><span>{title}</span><ChevronDown className="ui-icon lens-chevron" aria-hidden="true"/>
+            <Camera className="ui-icon" aria-hidden="true"/><span>{title}</span><ChevronUp className="ui-icon lens-chevron" aria-hidden="true"/>
         </button>
-        {open&&visible&&createPortal(
-            <div className="camera-lens-backdrop" onPointerDown={e=>e.stopPropagation()} onPointerMove={e=>e.stopPropagation()} onPointerUp={e=>e.stopPropagation()} onClick={dismiss}>
-                <div ref={sheetRef} className="camera-lens-sheet" role="dialog" aria-modal="true" aria-label={'เลือกเลนส์'+side}
-                    onClick={e=>e.stopPropagation()} onKeyDown={e=>{
-                        if(e.key!=='Tab')return;
-                        const items=Array.from(sheetRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')??[]);
-                        if(!items.length)return;
-                        if(e.shiftKey&&document.activeElement===items[0]){e.preventDefault();items[items.length-1]?.focus();}
-                        else if(!e.shiftKey&&document.activeElement===items[items.length-1]){e.preventDefault();items[0].focus();}
-                    }}>
-                    <div className="camera-lens-grip" aria-hidden="true"><span/></div>
-                    <div className="camera-lens-header"><div><strong>เลือกเลนส์</strong><small>{side} · {lenses.length} ตัวเลือก</small></div>
-                        <button type="button" className="icon-btn" aria-label="ปิดตัวเลือกเลนส์" onClick={dismiss}><X className="ui-icon"/></button>
-                    </div>
-                    <div role="radiogroup" aria-label={'เลนส์'+side} className="camera-lens-options">
-                        {lenses.map((lens,i)=>{
-                            const active=lens.id===activeId;
-                            return <button type="button" key={lens.id} role="radio" aria-checked={active}
-                                data-camera-id={lens.id} className={'camera-lens-option'+(active?' active':'')}
-                                onClick={()=>{dismiss();if(!active)onSelect(lens.id);}}>
-                                <span className="camera-lens-icon"><Camera className="ui-icon" aria-hidden="true"/></span>
-                                <span className="camera-lens-name"><strong>{side} · เลนส์ {i+1}</strong><small>{lens.label}</small></span>
-                                {active&&<Check className="ui-icon camera-lens-check" aria-hidden="true"/>}
-                            </button>;
-                        })}
-                    </div>
-                </div>
-            </div>,document.body)}
-    </>;
+        {expanded&&<div ref={listRef} id={menuId} className="camera-lens-dropdown" role="radiogroup" aria-label={'เลนส์'+side}
+            onKeyDown={e=>{
+                if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+                e.preventDefault();
+                const items=Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('button')??[]);
+                const current=items.indexOf(document.activeElement as HTMLButtonElement);
+                const next=e.key==='Home'?0:e.key==='End'?items.length-1:(current+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;
+                items[next]?.focus();
+            }}>
+            {lenses.map((lens,i)=>{
+                const active=lens.id===activeId;
+                return <button type="button" key={lens.id} role="radio" aria-checked={active}
+                    data-camera-id={lens.id} className={'camera-lens-option'+(active?' active':'')}
+                    onClick={()=>{dismiss();if(!active)onSelect(lens.id);}}>
+                    <span className="camera-lens-name">{side} · เลนส์ {i+1}</span>
+                    {active&&<Check className="ui-icon camera-lens-check" aria-hidden="true"/>}
+                </button>;
+            })}
+        </div>}
+    </div>;
 }

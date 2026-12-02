@@ -57,10 +57,17 @@ test('camera lists actual exposed device inputs, requests selected ID and rememb
     });
     await page.goto('/');
     const select = page.getByRole('button', { name: 'เลือกเลนส์กล้อง', exact: true });
-    const sheet = page.locator('.camera-lens-sheet');
+    const sheet = page.locator('.camera-lens-dropdown');
     await expect(select).toHaveAttribute('data-active-camera','rear-main');
     await select.click();
     await expect(sheet).toBeVisible();
+    await expect.poll(async()=>{
+        const a=await select.boundingBox(),b=await sheet.boundingBox();
+        return !!a&&!!b&&Math.abs(a.x-b.x)<1&&b.y+b.height<=a.y-3;
+    }).toBe(true);
+    await expect(page.locator('.camera-lens-backdrop,.camera-lens-sheet')).toHaveCount(0);
+    await expect(page.locator('.camera-live')).toBeVisible();
+
     await expect(sheet.getByRole('radio')).toHaveCount(2);
     await expect(sheet.getByRole('radio').nth(0)).toHaveAttribute('data-camera-id','rear-main');
     await expect(sheet.getByRole('radio').nth(1)).toHaveAttribute('data-camera-id','rear-wide');
@@ -68,6 +75,9 @@ test('camera lists actual exposed device inputs, requests selected ID and rememb
     await page.evaluate(()=>window.dispatchEvent(new Event('native-hardware-shutter')));
     await expect(page.locator('.thumbnail')).toHaveCount(0);
     await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await select.click();
+    await page.locator('.viewfinder').click({position:{x:5,y:5}});
     await expect(sheet).toHaveCount(0);
     await select.click();
     await sheet.locator('[data-camera-id="rear-wide"]').click();
