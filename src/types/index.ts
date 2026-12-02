@@ -68,7 +68,9 @@ export type OverlayFontFamily =
     | `device:${string}`;
 
 export type CameraFacing = 'environment' | 'user';
-export interface CameraInput { id: string; label: string; facing?: CameraFacing }
+export interface CameraInput { id: string; label: string; facing?: CameraFacing; sourceLabel?: string }
+export interface CameraLensPreference { id: string; label: string }
+export type CameraLensPreferences = Record<CameraFacing, CameraLensPreference | null>;
 
 export type TimestampFormat = 'thai-verbose' | 'iso' | 'sample-overlay';
 
@@ -77,6 +79,7 @@ export interface Settings {
     // Camera preference (null preserves automatic camera selection).
     cameraDeviceId: string | null;
     cameraFacingMode: CameraFacing;
+    cameraLensPreferences: CameraLensPreferences;
 
     // Time
     globalTimeMode: 'now' | 'custom';

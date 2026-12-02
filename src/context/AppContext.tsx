@@ -55,7 +55,7 @@ type Action =
     | { type: 'REORDER_PHOTOS'; payload: string[] }
     | { type: 'DELETE_PHOTOS'; payload: string[] }
     | { type: 'SET_CAMERA_ON'; payload: boolean }
-    | { type: 'SET_CAMERA_SELECTION'; payload: { id: string | null; facing: CameraFacing } }
+    | { type: 'SET_CAMERA_SELECTION'; payload: { id: string | null; facing: CameraFacing; label?: string } }
     | { type: 'SET_CAMERA_READY'; payload: { id: string | null; facing: CameraFacing; devices: CameraInput[]; hasTorch: boolean } }
     | { type: 'SET_TORCH_ON'; payload: boolean }
     | { type: 'SET_HAS_MULTIPLE_CAMERAS'; payload: boolean }
@@ -136,14 +136,28 @@ function appReducer(state: AppState, action: Action): AppState {
         case 'SET_CAMERA_ON':
             return { ...state, cameraOn: action.payload };
         case 'SET_CAMERA_SELECTION': {
-            const settings = { ...state.settings, cameraDeviceId: action.payload.id, cameraFacingMode: action.payload.facing };
+            const {id,facing,label}=action.payload;
+            const preferences={...state.settings.cameraLensPreferences,[facing]:id?{id,label:label??''}:null};
+            const settings = { ...state.settings, cameraDeviceId:id, cameraFacingMode:facing, cameraLensPreferences:preferences };
             saveSettings(settings);
             return { ...state, settings, cameraStatus: state.cameraOn ? 'starting' : 'off', torchOn: false, hasTorch: false };
         }
-        case 'SET_CAMERA_READY':
-            return { ...state, facingMode: action.payload.facing, activeCameraId: action.payload.id,
-                cameraDevices: action.payload.devices, hasMultipleCameras: action.payload.devices.length > 1,
+        case 'SET_CAMERA_READY': {
+            const {id,facing,devices}=action.payload;
+            const input=devices.find(d=>d.id===id&&d.facing===facing);
+            let settings=state.settings;
+            if(input&&id){
+                const previous=settings.cameraLensPreferences[facing];
+                const label=input.sourceLabel??'';
+                if(previous?.id!==id||previous.label!==label){
+                    settings={...settings,cameraLensPreferences:{...settings.cameraLensPreferences,[facing]:{id,label}}};
+                    saveSettings(settings);
+                }
+            }
+            return { ...state, settings, facingMode:facing, activeCameraId:id,
+                cameraDevices:devices, hasMultipleCameras:devices.length > 1,
                 hasTorch: action.payload.hasTorch, torchOn: false, cameraStatus: 'ready' };
+        }
         case 'SET_TORCH_ON':
             return { ...state, torchOn: action.payload };
         case 'SET_HAS_MULTIPLE_CAMERAS':

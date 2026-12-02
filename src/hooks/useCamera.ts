@@ -2,8 +2,8 @@ import { useRef, useEffect, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
 import { log } from '../lib/logger';
 import { Camera } from '@capacitor/camera';
-import { cameraFacing, listCameraInputs } from '../lib/cameraInputs';
-import { invalidateCapabilities, refreshCapabilities } from '../lib/cameraCapabilities';
+import { cameraFacing, listCameraInputs, resolveRememberedCamera } from '../lib/cameraInputs';
+import { invalidateCapabilities } from '../lib/cameraCapabilities';
 
 export function useCamera(controller = false) {
     const { state, dispatch, showToast, videoRef } = useApp();
@@ -13,7 +13,9 @@ export function useCamera(controller = false) {
     const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const { cameraOn, facingMode, torchOn, cameraStatus } = state;
-    const { cameraDeviceId, cameraFacingMode } = state.settings;
+    const { cameraDeviceId, cameraFacingMode, cameraLensPreferences } = state.settings;
+    const preferencesRef=useRef(cameraLensPreferences);
+    preferencesRef.current=cameraLensPreferences;
 
     // Request camera permission using Capacitor
     const requestCameraPermission = useCallback(async (): Promise<boolean> => {
@@ -61,14 +63,46 @@ export function useCamera(controller = false) {
                 streamRef.current.getTracks().forEach((t) => t.stop());
             }
 
-            const stream = await navigator.mediaDevices.getUserMedia({
-                video: {
-                    ...(cameraDeviceId ? { deviceId: { exact: cameraDeviceId } } : { facingMode: cameraFacingMode }),
-                    width: { ideal: 1920 },
-                    height: { ideal: 1080 },
-                },
-                audio: false,
-            });
+            const media=navigator.mediaDevices;
+            const pref=preferencesRef.current[cameraFacingMode];
+            const open=(id:string|null)=>media.getUserMedia({video:{
+                ...(id?{deviceId:{exact:id}}:{facingMode:cameraFacingMode}),
+                width:{ideal:1920},height:{ideal:1080}},audio:false});
+            const retryable=(e:unknown)=>['NotFoundError','OverconstrainedError','NotReadableError','AbortError'].includes((e as Error).name);
+            const enumerate=()=>media.enumerateDevices().catch(()=>[] as MediaDeviceInfo[]);
+            let wanted=pref?.id??cameraDeviceId;
+            let stream:MediaStream;
+            if(wanted&&pref?.label){
+                const available=await enumerate();
+                if(request!==generation.current)return;
+                const match=resolveRememberedCamera(available,pref,cameraFacingMode);
+                if(match)wanted=match;
+                else if(available.some(d=>d.kind==='videoinput'&&d.label))wanted=null;
+            }
+            try{stream=await open(wanted);}
+            catch(error){
+                if(!wanted||!retryable(error))throw error;
+                if(request!==generation.current)return;
+                const available=await enumerate();
+                const recovered=pref?resolveRememberedCamera(available,pref,cameraFacingMode):null;
+                if(request!==generation.current)return;
+                if(recovered&&recovered!==wanted){
+                    try{stream=await open(recovered);}
+                    catch(retry){if(!retryable(retry))throw retry;if(request!==generation.current)return;stream=await open(null);}
+                }else{stream=await open(null);}
+                // Some WebViews only expose labels once permission and a stream are active.
+                if(request!==generation.current){stream.getTracks().forEach(t=>t.stop());return;}
+                if(pref?.label){
+                    const visible=await enumerate();
+                    if(request!==generation.current){stream.getTracks().forEach(t=>t.stop());return;}
+                    const retryId=resolveRememberedCamera(visible,pref,cameraFacingMode);
+                    if(retryId&&retryId!==stream.getVideoTracks()[0]?.getSettings().deviceId&&retryId!==wanted&&retryId!==recovered){
+                        stream.getTracks().forEach(t=>t.stop());
+                        try{stream=await open(retryId);}
+                        catch(retry){if(!retryable(retry))throw retry;if(request!==generation.current)return;stream=await open(null);}
+                    }
+                }
+            }
 
             if (request !== generation.current || !videoRef.current) { stream.getTracks().forEach(track => track.stop()); return; }
             streamRef.current = stream;
@@ -100,13 +134,6 @@ export function useCamera(controller = false) {
             const err = e as Error;
             log(`Camera error: ${err.message}`, 'error');
 
-            // Stale or unavailable explicit camera: retry automatic selection, never loop on the same ID.
-            if (cameraDeviceId && ['NotFoundError', 'OverconstrainedError', 'NotReadableError', 'AbortError'].includes(err.name)) {
-                void invalidateCapabilities().then(() => refreshCapabilities());
-                dispatch({ type: 'SET_CAMERA_SELECTION', payload: { id: null, facing: cameraFacingMode } });
-                showToast('กล้องที่เลือกไม่พร้อมใช้งาน กลับไปใช้กล้องอัตโนมัติ', 'info');
-                return;
-            }
             if (err.name === 'NotAllowedError') {
                 dispatch({ type: 'SET_CAMERA_STATUS', payload: 'denied' });
                 showToast('กรุณาอนุญาตการใช้กล้อง', 'error');
@@ -189,13 +216,14 @@ export function useCamera(controller = false) {
     // Switch facing mode
     const switchCamera = useCallback(() => {
         const newMode = facingMode === 'environment' ? 'user' : 'environment';
-        dispatch({ type: 'SET_CAMERA_SELECTION', payload: { id: null, facing: newMode } });
-    }, [facingMode, dispatch]);
+        const remembered=cameraLensPreferences[newMode];
+        dispatch({ type: 'SET_CAMERA_SELECTION', payload: { id: remembered?.id??null, label:remembered?.label, facing: newMode } });
+    }, [facingMode, cameraLensPreferences, dispatch]);
 
     const selectCamera = useCallback((id: string) => {
         const device = state.cameraDevices.find(d => d.id === id);
         if (!device || device.facing !== facingMode || (id === state.activeCameraId && id === cameraDeviceId)) return;
-        dispatch({ type: 'SET_CAMERA_SELECTION', payload: { id, facing: device.facing ?? facingMode } });
+        dispatch({ type: 'SET_CAMERA_SELECTION', payload: { id, label:device.sourceLabel??'', facing: device.facing ?? facingMode } });
     }, [state.cameraDevices, state.activeCameraId, cameraDeviceId, facingMode, dispatch]);
 
     // Toggle torch

@@ -34,6 +34,7 @@ test('camera lists actual exposed device inputs, requests selected ID and rememb
     await page.addInitScript(() => {
         const media = navigator.mediaDevices;
         const original = media.getUserMedia.bind(media);
+        const rotated=localStorage.getItem('rotate-camera-ids')==='yes';
         const devices = [
             { kind: 'videoinput', deviceId: 'rear-main', label: 'Back camera', groupId: 'r' },
             { kind: 'videoinput', deviceId: 'rear-wide', label: 'Back wide camera', groupId: 'r2' },
@@ -41,12 +42,12 @@ test('camera lists actual exposed device inputs, requests selected ID and rememb
             { kind: 'videoinput', deviceId: 'front-wide', label: 'Front wide camera', groupId: 'f2' },
             { kind: 'videoinput', deviceId: 'unknown', label: 'Other camera', groupId: 'x' },
             { kind: 'audioinput', deviceId: 'mic', label: 'Microphone', groupId: 'm' }
-        ];
+        ].map(d=>rotated&&d.kind==='videoinput'?{...d,deviceId:d.deviceId+'-new'}:d);
         Object.defineProperty(media, 'enumerateDevices', { value: async () => devices });
         Object.defineProperty(media, 'getUserMedia', { value: async (constraints: MediaStreamConstraints) => {
             const requested = constraints.video as MediaTrackConstraints;
             const exact = requested.deviceId && typeof requested.deviceId === 'object' && 'exact' in requested.deviceId ? requested.deviceId.exact : undefined;
-            const id = typeof exact === 'string' ? exact : requested.facingMode === 'user' ? 'front' : 'rear-main';
+            const id = typeof exact === 'string' ? exact : (requested.facingMode === 'user' ? 'front' : 'rear-main')+(rotated?'-new':'');
             if (!devices.some(d => d.deviceId === id && d.kind === 'videoinput')) throw new DOMException('Not found','NotFoundError');
             const stream = await original({video:{width:{ideal:640},height:{ideal:480}},audio:false});
             const track = stream.getVideoTracks()[0], get = track.getSettings.bind(track);
@@ -99,15 +100,38 @@ test('camera lists actual exposed device inputs, requests selected ID and rememb
     await expect(select).toHaveAttribute('data-active-camera','front-wide');
     await expect(page.locator('.shutter-btn')).toBeEnabled();
     await page.getByTitle('สลับกล้อง',{exact:true}).click();
-    await expect(select).toHaveAttribute('data-active-camera','rear-main');
+    await expect(select).toHaveAttribute('data-active-camera','rear-wide');
     await expect(page.locator('.viewfinder')).not.toHaveClass(/front-camera/);
-    // Stale persisted device IDs must fail back to automatic camera.
+    await expect(page.locator('.shutter-btn')).toBeEnabled();
+    await page.getByTitle('สลับกล้อง',{exact:true}).click();
+    await expect(select).toHaveAttribute('data-active-camera','front-wide');
+    await expect(page.locator('.shutter-btn')).toBeEnabled();
+    await page.reload();
+    await expect(select).toHaveAttribute('data-active-camera','front-wide');
+    await expect(page.locator('.shutter-btn')).toBeEnabled();
+    await page.getByTitle('สลับกล้อง',{exact:true}).click();
+    await expect(select).toHaveAttribute('data-active-camera','rear-wide');
+    await expect(page.locator('.shutter-btn')).toBeEnabled();
+
+    // Browser changes opaque IDs but keeps exact, unambiguous device labels.
+    await page.evaluate(()=>localStorage.setItem('rotate-camera-ids','yes'));
+    await page.reload();
+    await expect(select).toHaveAttribute('data-active-camera','rear-wide-new');
+    await expect(page.locator('.shutter-btn')).toBeEnabled();
+    await page.getByTitle('สลับกล้อง',{exact:true}).click();
+    await expect(select).toHaveAttribute('data-active-camera','front-wide-new');
+    await expect(page.locator('.shutter-btn')).toBeEnabled();
+    // Missing remembered rear input falls back only on rear, preserving front preference.
     await page.evaluate(() => {
         const settings = JSON.parse(localStorage.getItem('timestamp-settings') || '{}');
-        localStorage.setItem('timestamp-settings', JSON.stringify({...settings,cameraDeviceId:'removed-camera',cameraFacingMode:'environment'}));
+        localStorage.setItem('timestamp-settings', JSON.stringify({...settings,cameraDeviceId:'removed-camera',cameraFacingMode:'environment',cameraLensPreferences:{...settings.cameraLensPreferences,environment:{id:'removed-camera',label:'Removed back camera'}}}));
     });
     await page.reload();
-    await expect(select).toHaveAttribute('data-active-camera','rear-main');
+    await expect(select).toHaveAttribute('data-active-camera','rear-main-new');
     await expect(page.locator('.shutter-btn')).toBeEnabled();
-    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('timestamp-settings') || '{}').cameraDeviceId)).toBe(null);
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('timestamp-settings') || '{}').cameraLensPreferences)).toEqual({
+        environment:{id:'rear-main-new',label:'Back camera'},user:{id:'front-wide-new',label:'Front wide camera'}
+    });
+    await page.getByTitle('สลับกล้อง',{exact:true}).click();
+    await expect(select).toHaveAttribute('data-active-camera','front-wide-new');
 });
