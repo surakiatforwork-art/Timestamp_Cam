@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { useCamera } from '../../hooks/useCamera';
 import { calculateCoverCrop } from '../../lib/canvas';
 import LiveOverlay from './LiveOverlay';
+import { hasAdditionalWebInputs, refreshCapabilities } from '../../lib/cameraCapabilities';
 
 export default function Stage() {
     const { state } = useApp();
@@ -26,6 +27,12 @@ export default function Stage() {
     const gesture = useRef<{ distance: number; zoom: number; pinched: boolean; x: number; y: number; time: number } | null>(null);
     const { settings } = state;
     const showVideo = cameraOn && cameraStatus === 'ready';
+    // Optional scanner starts only after the existing camera is ready; never block shutter readiness.
+    useEffect(() => {
+        if (!showVideo) return;
+        const timer = setTimeout(() => { void refreshCapabilities(); }, 350);
+        return () => clearTimeout(timer);
+    }, [showVideo]);
     const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const setCameraZoom = (value: number) => {
         const next = Math.max(1, Math.min(3, value));
@@ -210,7 +217,7 @@ export default function Stage() {
 
                     <div ref={flashRef} className="camera-flash" aria-hidden="true" />
                     {showVideo && focus && <span className="camera-focus-ring" aria-label="กำลังโฟกัส" style={{left:focus.x,top:focus.y}} />}
-                    {cameraOn && cameraDevices.length > 1 && <select
+                    {cameraOn && hasAdditionalWebInputs(cameraDevices) && <select
                         className="camera-lens-select"
                         aria-label="เลือกเลนส์กล้อง"
                         title="เลือกกล้องที่อุปกรณ์เปิดให้ใช้งาน"

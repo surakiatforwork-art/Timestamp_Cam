@@ -11,6 +11,7 @@ import type { OverlayTextAlignment, PresetSize, TimestampFormat } from '../../ty
 import { useLiveLocation } from '../../lib/liveLocation';
 import OverlayFrameEditor from '../common/OverlayFrameEditor';
 import OverlayFontPicker from '../common/OverlayFontPicker';
+import CameraCapabilitiesPanel from '../common/CameraCapabilitiesPanel';
 
 const ALIGNMENT_OPTIONS: Array<{ horizontal: OverlayTextAlignment['horizontal']; vertical: OverlayTextAlignment['vertical']; icon: typeof ArrowUp; label: string }> = [
     { horizontal: 'left', vertical: 'top', icon: ArrowUpLeft, label: 'ซ้ายบน' },
@@ -235,7 +236,7 @@ export default function SettingsModal() {
                         <div className="settings-category-list">{categories.slice(4,6).map(renderCategory)}</div>
                         <div className="settings-list-label">ระบบ</div>
                         <div className="settings-category-list">{categories.slice(6).map(renderCategory)}</div>
-                        <p className="settings-version">Timestamp Cam · v1.6.0</p>
+                        <p className="settings-version">Timestamp Cam · v1.6.1</p>
                     </div>}
                     {page && <div key={page} className="settings-detail">
                     {/* Time Section */}
@@ -700,6 +701,7 @@ export default function SettingsModal() {
                     </div>
                     )}
 
+                    {page==='system' && <CameraCapabilitiesPanel/>}
                     {page==='system' && <AppUpdatePanel onBusy={setUpdateBusy}/>}
                     {/* Log Section */}
                     {page==='system' && (

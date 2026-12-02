@@ -3,6 +3,7 @@ import { useApp } from '../context/AppContext';
 import { log } from '../lib/logger';
 import { Camera } from '@capacitor/camera';
 import { cameraFacing, listCameraInputs } from '../lib/cameraInputs';
+import { invalidateCapabilities, refreshCapabilities } from '../lib/cameraCapabilities';
 
 export function useCamera(controller = false) {
     const { state, dispatch, showToast, videoRef } = useApp();
@@ -101,6 +102,7 @@ export function useCamera(controller = false) {
 
             // Stale or unavailable explicit camera: retry automatic selection, never loop on the same ID.
             if (cameraDeviceId && ['NotFoundError', 'OverconstrainedError', 'NotReadableError', 'AbortError'].includes(err.name)) {
+                void invalidateCapabilities().then(() => refreshCapabilities());
                 dispatch({ type: 'SET_CAMERA_SELECTION', payload: { id: null, facing: cameraFacingMode } });
                 showToast('กล้องที่เลือกไม่พร้อมใช้งาน กลับไปใช้กล้องอัตโนมัติ', 'info');
                 return;
@@ -109,6 +111,7 @@ export function useCamera(controller = false) {
                 dispatch({ type: 'SET_CAMERA_STATUS', payload: 'denied' });
                 showToast('กรุณาอนุญาตการใช้กล้อง', 'error');
             } else {
+                void invalidateCapabilities();
                 dispatch({ type: 'SET_CAMERA_STATUS', payload: 'error' });
                 showToast('เปิดกล้องไม่สำเร็จ: ' + err.message, 'error');
             }

@@ -1164,3 +1164,7 @@ button { touch-action: manipulation; }
 .camera-lens-select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .camera-lens-select:disabled { opacity:.55; }
 .overlay-font-preview { display:block; width:100%; box-sizing:border-box; border-radius:10px; padding:12px; background:#343638; color:#fff; line-height:1.45; text-align:right; overflow-wrap:anywhere; }
+
+.camera-capability-list { display:grid; gap:8px; margin:10px 0; }
+.camera-capability-item { padding:10px; border-radius:10px; background:var(--bg-tertiary); display:grid; gap:3px; overflow-wrap:anywhere; }
+.camera-capability-item small { color:var(--text-secondary); font-size:12px; line-height:1.4; }
