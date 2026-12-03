@@ -131,12 +131,34 @@ async function readPhotos(ids:string[],onProgress?:LoadProgress,signal?:AbortSig
     return records;
 }
 
+// Keep only a small, bounded cache of compressed originals (not decoded bitmaps).
+// Object identity prevents stale data from a replaced or edited record.
+const originalCache=new Map<LibraryRecord,Blob>();
+const originalReads=new WeakMap<LibraryRecord,Promise<Blob>>();
+const ORIGINAL_CACHE_BYTES=16*1024*1024;
+let originalCacheBytes=0;
 export async function getOriginalBlob(photo:LibraryRecord):Promise<Blob> {
     if(photo.baseBlob)return photo.baseBlob;
     if(!isAndroid)throw new Error('Missing original');
-    const record=await readPhoto(photo.id);
-    if(!record)throw new Error('Original no longer exists');
-    return record.baseBlob;
+    const cached=originalCache.get(photo);
+    if(cached){originalCache.delete(photo);originalCache.set(photo,cached);return cached;}
+    const pending=originalReads.get(photo);
+    if(pending)return pending;
+    const read=(async()=>{
+        const record=await readPhoto(photo.id);
+        if(!record)throw new Error('Original no longer exists');
+        const blob=record.baseBlob;
+        if(blob.size<=ORIGINAL_CACHE_BYTES){
+            originalCache.set(photo,blob);originalCacheBytes+=blob.size;
+            while(originalCache.size>4||originalCacheBytes>ORIGINAL_CACHE_BYTES){
+                const oldest=originalCache.keys().next().value!;
+                originalCacheBytes-=originalCache.get(oldest)!.size;originalCache.delete(oldest);
+            }
+        }
+        return blob;
+    })();
+    originalReads.set(photo,read);
+    try{return await read;}finally{originalReads.delete(photo);}
 }
 
 export async function getAllPhotos(signal?: AbortSignal): Promise<LibraryRecord[]> {

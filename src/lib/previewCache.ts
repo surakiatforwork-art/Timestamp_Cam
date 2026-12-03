@@ -4,6 +4,8 @@ type Entry={photo:Photo;settings:Settings;promise:Promise<HTMLCanvasElement>};
 const cache=new Map<string,Entry>();
 const jobs: {run:()=>void;priority:number;id:string}[]=[];
 let working=false;
+let exportUsers=0;
+export function pausePreviewPrefetch(){exportUsers++;return()=>{exportUsers=Math.max(0,exportUsers-1);pump();};}
 let quietAfter=0;
 let wake:ReturnType<typeof setTimeout>|undefined;
 export function prioritizePreviewMotion(ms=180){
@@ -16,6 +18,7 @@ async function waitForQuiet(){
 }
 function pump(){
     if(working||!jobs.length)return;
+    if(exportUsers&&jobs.every(job=>job.priority>0))return;
     const delay=quietAfter-performance.now();
     if(delay>0){clearTimeout(wake);wake=setTimeout(pump,delay+1);return;}
     jobs.sort((a,b)=>a.priority-b.priority);

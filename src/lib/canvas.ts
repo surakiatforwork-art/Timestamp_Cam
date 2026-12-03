@@ -1,5 +1,6 @@
 import { encodeCaptureJpeg } from './captureEncoder';
 import { getOriginalBlob } from './db';
+import { log } from './logger';
 import type { LocationDetails, OverlayFontFamily, OverlayFrame, OverlayTextAlignment, Photo, Settings, TimestampFormat } from '../types';
 import { formatDMS, formatTimestamp } from './format';
 import { loadDeviceFont, loadedDeviceFont } from './deviceFonts';
@@ -286,14 +287,18 @@ export async function renderPhotoToCanvas(
     photo: Photo,
     settings: Settings,
     maxPreviewSize?: number,
-    beforePreviewDraw?:()=>Promise<void>
+    beforePreviewDraw?:()=>Promise<void>,
+    onTiming?:(timing:{read:number;decode:number;draw:number})=>void
 ): Promise<HTMLCanvasElement> {
     // Create image from blob
+    const started=performance.now();
     const original=await getOriginalBlob(photo);
+    const readAt=performance.now();
     const longest=Math.max(photo.width,photo.height);
     const decodeScale=maxPreviewSize&&longest>maxPreviewSize*2?maxPreviewSize*2/longest:1;
     const img=decodeScale<1?await createImageBitmap(original,{resizeWidth:Math.max(1,Math.round(photo.width*decodeScale)),resizeHeight:Math.max(1,Math.round(photo.height*decodeScale)),resizeQuality:'high'}):await createImageBitmap(original);
 
+    const decodedAt=performance.now();
     let outputW: number, outputH: number;
 
     if (settings.outputMode === 'original') {
@@ -320,7 +325,7 @@ export async function renderPhotoToCanvas(
     const canvas = document.createElement('canvas');
     canvas.width = canvasW;
     canvas.height = canvasH;
-    const ctx = canvas.getContext('2d')!;
+    const ctx = canvas.getContext('2d',{alpha:false})!;
 
     // Fill black background
     ctx.fillStyle = '#000000';
@@ -388,6 +393,7 @@ export async function renderPhotoToCanvas(
     drawOverlayLayer(ctx,canvasW,canvasH,refW,refH,overlayScale,settings,overlay.timeLines,'time');
     drawOverlayLayer(ctx,canvasW,canvasH,refW,refH,overlayScale,settings,overlay.locationLines,'location');
 
+    onTiming?.({read:readAt-started,decode:decodedAt-readAt,draw:performance.now()-decodedAt});
     return canvas;
 }
 
@@ -398,14 +404,17 @@ export async function renderPhotoToBlob(
     format: 'jpeg' | 'png',
     quality: number
 ): Promise<Blob> {
-    const canvas = await renderPhotoToCanvas(photo, settings);
-
+    let timing={read:0,decode:0,draw:0};
+    const canvas = await renderPhotoToCanvas(photo, settings,undefined,undefined,t=>{timing=t;});
+    const w=canvas.width,h=canvas.height,encodeAt=performance.now();
     return new Promise((resolve, reject) => {
         canvas.toBlob(
             (blob) => {
                 canvas.width=0;canvas.height=0;
-                if (blob) resolve(blob);
-                else reject(new Error('Failed to create blob'));
+                if (blob){
+                    log('Export render '+w+'x'+h+' '+format+': read '+Math.round(timing.read)+'ms, decode '+Math.round(timing.decode)+'ms, draw '+Math.round(timing.draw)+'ms, encode '+Math.round(performance.now()-encodeAt)+'ms');
+                    resolve(blob);
+                }else reject(new Error('Failed to create blob'));
             },
             format === 'jpeg' ? 'image/jpeg' : 'image/png',
             format === 'jpeg' ? quality : undefined

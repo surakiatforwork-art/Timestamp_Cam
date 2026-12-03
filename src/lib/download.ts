@@ -1,5 +1,7 @@
 import type { Photo, Settings } from '../types';
 import { renderPhotoToBlob } from './canvas';
+import { pausePreviewPrefetch } from './previewCache';
+import { log } from './logger';
 import { generateFilename } from './format';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
@@ -12,9 +14,12 @@ const MediaStore = registerPlugin<MediaStorePlugin>('MediaStore');
 // Write to native filesystem
 async function saveToNative(blob: Blob, filename: string): Promise<string> {
     try {
+        const started=performance.now();
         const base64 = await blobToBase64(blob);
+        const encoded=performance.now();
         const mimeType = blob.type || (filename.endsWith('.png') ? 'image/png' : 'image/jpeg');
         const result = await MediaStore.saveImage({ data: base64, displayName: filename, mimeType });
+        log('Export save '+Math.round(blob.size/1024)+'KB: base64 '+Math.round(encoded-started)+'ms, MediaStore '+Math.round(performance.now()-encoded)+'ms');
         return result.uri;
     } catch (e) {
         throw new Error(`Native save failed: ${e}`);
@@ -60,6 +65,8 @@ export async function downloadOne(
     quality: number,
     index: number
 ): Promise<{ confirmed: boolean }> {
+    const started=performance.now(),resume=pausePreviewPrefetch();
+    try {
     const blob = await renderPhotoToBlob(photo, settings, format, quality);
     const filename = generateFilename(index, format);
 
@@ -71,6 +78,7 @@ export async function downloadOne(
         // Browser anchor downloads cannot confirm that the file reached disk.
         return {confirmed:false};
     }
+    } finally {resume();log('Export single total '+Math.round(performance.now()-started)+'ms');}
 }
 
 // Download all photos with 4-tier fallback
@@ -92,6 +100,8 @@ export async function downloadAll(
     const batchTime=new Date();
     // Never return while a worker can still be writing to MediaStore.
     if (Capacitor.isNativePlatform()) {
+        const started=performance.now(),resume=pausePreviewPrefetch();
+        try{
         let nextIndex = 0, completed = 0;
         const worker = async () => {
             while (nextIndex < total) {
@@ -106,6 +116,7 @@ export async function downloadAll(
         };
         await Promise.all(Array.from({length:Math.min(2,total)},worker));
         return {method:'native-filesystem',success:confirmedIds.length===total,confirmedIds};
+        }finally{resume();log('Export batch '+total+' total '+Math.round(performance.now()-started)+'ms');}
     }
 
     // Tier 2: File System Access API
