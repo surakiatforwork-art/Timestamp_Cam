@@ -1297,3 +1297,92 @@ html.native-camera-visible .topbar,html.native-camera-visible .bottom-controls {
 @keyframes camera-switch-blur {from{filter:blur(0px);}to{filter:blur(12px);}}
 .camera-switch-spinner {width:30px;height:30px;border-radius:50%;border:2px solid #ffffff30;border-top-color:#ffffffb0;animation:loadingSpin .8s linear infinite;}
 @media(prefers-reduced-motion:reduce){.camera-switch-transition img,.camera-switch-spinner{animation:none;}}
+
+/* Shared download mode selector. Uses the production confirm and camera option tokens. */
+.download-mode-card {width:min(100%,380px);max-height:calc(100dvh - 36px);overflow-y:auto;}
+.download-mode-card .camera-mode-heading {margin-bottom:4px;}
+.download-mode-options {margin-top:14px;}
+.download-mode-option {padding:9px;gap:10px;}
+.download-mode-sample {width:82px;flex:0 0 82px;border-radius:8px;overflow:hidden;}
+.download-mode-choice {width:21px;height:21px;flex:0 0 21px;border:1px solid var(--border-light);border-radius:50%;display:grid;place-items:center;}
+.download-mode-option.selected .download-mode-choice {background:var(--accent);color:#101010;border-color:var(--accent);}
+.download-mode-summary {display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--text-secondary);padding:13px 2px 0;}
+.download-mode-summary strong {color:var(--text-primary);font-weight:600;}
+.download-mode-card .download-mode-note {display:flex;align-items:flex-start;gap:6px;font-size:12px;padding-top:9px;}
+.download-mode-note svg {flex-shrink:0;margin-top:3px;}
+.download-mode-actions {grid-template-columns:1fr 1.5fr;margin-top:16px;}
+@media(max-width:350px){.download-mode-sample{width:65px;flex-basis:65px;}.download-mode-option{gap:7px;}}
+
+/* Phase 2 recognition status only; countdown and shutter are separate next phase. */
+.gesture-recognition-indicator {position:absolute;left:12px;top:12px;z-index:6;display:flex;align-items:center;gap:6px;background:#101010b8;color:#fff;border:1px solid #ffffff35;border-radius:12px;padding:7px 10px;font-size:12px;pointer-events:none;}
+.gesture-recognition-indicator.confirmed {color:#80ed9d;border-color:#80ed9d;}
+
+.gesture-hand-ring {position:absolute;z-index:4;pointer-events:none;left:0;top:0;will-change:transform;transition:transform 180ms cubic-bezier(.2,.7,.3,1),width 180ms ease-out,height 180ms ease-out;}
+.gesture-hand-ring svg {width:100%;height:100%;overflow:visible;}
+.gesture-hand-ring path {fill:none;stroke:white;stroke-linecap:round;stroke-linejoin:round;}
+.gesture-ring-track {stroke-width:1.5;opacity:.65;}
+.gesture-ring-confirm {stroke-width:3;}
+.gesture-hand-ring .gesture-ring-countdown {stroke:#FACC15;stroke-width:10;}
+.gesture-delay-setting {display:flex;align-items:center;gap:8px;padding:10px 0;}
+.gesture-delay-stepper {display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:13px;font-variant-numeric:tabular-nums;}
+.gesture-delay-stepper .btn {padding:0;width:34px;height:34px;min-height:34px;}
+@media(prefers-reduced-motion:reduce){.gesture-hand-ring,.gesture-ring-confirm{transition:none;}}
+
+/* Group preview: bounded thumbnail layers fan out/in while the horizontal
+   travel stays on the existing compositor-owned track. */
+.preview-stack-front {position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:3;transform-origin:center;pointer-events:none;}
+.preview-slide[data-group=true] {--group-open:0;}
+.preview-slide[data-group=true][data-expanded=true] {--group-open:1;}
+.preview-slide[data-group=true] .preview-stack-front {transform:translate3d(calc((1 - var(--group-open))*-8px),calc((1 - var(--group-open))*5px),0) scale(calc(.82 + .18*var(--group-open)));}
+.preview-slide[data-group=true] .preview-stack-front canvas,.preview-slide[data-group=true] .preview-stack-front img {border-radius:8px;box-shadow:0 4px 14px #0008;}
+.preview-stack-rear {position:absolute;height:77%;max-width:76%;border-radius:8px;overflow:hidden;background:#303030;border:1px solid #ffffff65;box-shadow:0 4px 14px #0009;pointer-events:none;transform:translate3d(calc(var(--stack-index)*13px + var(--group-open)*var(--stack-index)*36px),calc(var(--stack-index)*-9px),0) scale(calc(1 - var(--group-open)*.12));opacity:calc(1 - var(--group-open));}
+.preview-stack-rear img {width:100%;height:100%;object-fit:cover;}
+.preview-group-collapse {display:inline-flex;align-items:center;gap:4px;padding:7px 10px;border-radius:10px;background:var(--surface-secondary);color:var(--text-primary);font-size:12px;white-space:nowrap;}
+.preview-group-summary {flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;padding:16px;color:var(--text-secondary);text-align:center;}
+.preview-group-summary .btn {min-width:150px;min-height:44px;}
+.preview-info svg {vertical-align:middle;}
+
+/* Image-first preview: the footer stays fixed, the internal drawer owns its
+   own scroll, and the fitted image occupies the remaining space. */
+.preview-modal .preview-sheet .preview-canvas-container {height:auto;min-height:0;flex:1 1 0;overflow:hidden;}
+.preview-sheet .preview-slide canvas {max-height:100%;max-width:100%;width:auto;height:auto;}
+.preview-sheet .preview-navigation {flex:0 0 auto;}
+.preview-sheet .preview-settings-grip {flex:0 0 42px;height:42px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;touch-action:none;user-select:none;background:var(--popup-surface);border-top:1px solid var(--border);color:var(--text-secondary);border-radius:16px 16px 0 0;cursor:grab;}
+.preview-settings-grip:active {cursor:grabbing;}
+.preview-settings-handle {height:3px;width:30px;background:var(--text-muted);border-radius:99px;opacity:.65;}
+.preview-settings-label {display:flex;align-items:center;gap:5px;font-size:13px;font-weight:600;color:var(--text-primary);}
+.preview-settings-drawer {height:0;min-height:0;flex:0 0 auto;overflow:hidden;position:relative;background:var(--popup-surface);contain:layout paint;}
+.preview-settings-drawer[data-open=false][data-moving=false] {visibility:hidden;}
+.preview-settings-drawer .preview-controls {height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;padding:10px 16px 14px;}
+.preview-sheet .preview-actions {flex:0 0 auto;}
+.preview-group-summary {flex:0 0 auto;gap:4px;padding:8px 16px max(12px,var(--safe-bottom));min-height:110px;}
+.preview-group-summary .btn {width:min(100%,220px);}
+.preview-group-summary small {font-size:11px;color:var(--text-muted);}
+.preview-sheet .preview-slide {container-type:size;}
+.preview-sheet .preview-stack-front {transform:translate3d(0,0,0);will-change:transform;}
+.preview-sheet .preview-slide[data-group=true] .preview-stack-front {transform:translate3d(-9px,7px,0) scale(.82);}
+.preview-sheet .preview-slide[data-group=true][data-expanded=true] .preview-stack-front {transform:translate3d(0,0,0) scale(1);}
+.preview-sheet .preview-stack-rear {width:min(100cqw,calc(100cqh * var(--stack-ratio)));height:min(100cqh,calc(100cqw / var(--stack-ratio)));max-width:none;transform:translate3d(calc(var(--stack-index)*12px),calc(var(--stack-index)*-8px),0) scale(.82) rotate(calc(var(--stack-index)*2deg));opacity:1;will-change:transform,opacity;}
+.preview-sheet .preview-stack-rear img {object-fit:contain;background:#161616;}
+.preview-sheet .preview-slide[data-expanded=true] .preview-stack-rear {opacity:0;transform:translate3d(calc(68cqw + 12px),-22px,0) scale(.77);}
+.preview-sheet .preview-slide[data-expanded=true] .preview-stack-rear[data-stack-index="2"] {transform:translate3d(calc(-68cqw + 24px),-30px,0) scale(.77);}
+.preview-group-collapse {background:var(--bg-tertiary);}
+@media(max-height:480px){.preview-sheet .preview-settings-grip{height:34px;flex-basis:34px;}.preview-group-summary{min-height:72px;}}
+
+.gesture-confidence-setting {padding:12px 0;border-bottom:1px solid var(--border);}
+.gesture-confidence-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;}
+.gesture-confidence-value {font-variant-numeric:tabular-nums;color:var(--accent);font-size:17px;}
+.gesture-confidence-setting input[type=range] {display:block;width:100%;margin:12px 0 5px;accent-color:var(--accent);}
+.gesture-confidence-limits {display:flex;justify-content:space-between;gap:8px;color:var(--text-muted);font-size:11px;}
+.gesture-confidence-setting .settings-note {margin-top:6px;}
+
+.gesture-delay-setting {display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:12px 0;}
+.gesture-delay-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.gesture-delay-stepper span {min-width:4.3em;text-align:center;font-variant-numeric:tabular-nums;font-weight:600;}
+.gesture-delay-setting input[type=range] {display:block;width:100%;margin:2px 0 0;accent-color:var(--accent);}
+
+/* One composited confirmation icon, independent of the ring's fixed SVG path. */
+.gesture-hand-ring .gesture-confirm-icon {position:absolute;inset:28%;color:#22C55E;display:flex;align-items:center;justify-content:center;pointer-events:none;transform-origin:center;will-change:opacity,transform;}
+.gesture-hand-ring .gesture-confirm-icon svg {width:100%;height:100%;overflow:visible;}
+.gesture-hand-ring .gesture-confirm-icon svg * {stroke:currentColor;fill:none;}
+.gesture-confidence-setting .gesture-confidence-value {white-space:nowrap;}

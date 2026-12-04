@@ -1,5 +1,6 @@
-import type { Photo, Settings } from '../types';
+import type { ExportMode, Photo, Settings } from '../types';
 import { renderPhotoToBlob } from './canvas';
+import { tryBinarySave } from './binaryExport';
 import { pausePreviewPrefetch } from './previewCache';
 import { log } from './logger';
 import { generateFilename } from './format';
@@ -15,9 +16,14 @@ const MediaStore = registerPlugin<MediaStorePlugin>('MediaStore');
 async function saveToNative(blob: Blob, filename: string): Promise<string> {
     try {
         const started=performance.now();
-        const base64 = await blobToBase64(blob);
-        const encoded=performance.now();
         const mimeType = blob.type || (filename.endsWith('.png') ? 'image/png' : 'image/jpeg');
+        const binary=await tryBinarySave(blob,filename,mimeType);
+        if(binary){
+            log('Export save '+Math.round(blob.size/1024)+'KB: binary '+Math.round(performance.now()-started)+'ms');
+            return binary;
+        }
+        const base64=await blobToBase64(blob);
+        const encoded=performance.now();
         const result = await MediaStore.saveImage({ data: base64, displayName: filename, mimeType });
         log('Export save '+Math.round(blob.size/1024)+'KB: base64 '+Math.round(encoded-started)+'ms, MediaStore '+Math.round(performance.now()-encoded)+'ms');
         return result.uri;
@@ -57,18 +63,23 @@ function delay(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function exportFilename(index:number,format:'jpeg'|'png',mode:ExportMode,now?:Date){
+    const name=generateFilename(index,format,now);
+    return mode==='raw'?name.replace(/^TS_/,'RAW_'):name;
+}
 // Download one photo
 export async function downloadOne(
     photo: Photo,
     settings: Settings,
     format: 'jpeg' | 'png',
     quality: number,
-    index: number
+    index: number,
+    mode:ExportMode
 ): Promise<{ confirmed: boolean }> {
     const started=performance.now(),resume=pausePreviewPrefetch();
     try {
-    const blob = await renderPhotoToBlob(photo, settings, format, quality);
-    const filename = generateFilename(index, format);
+    const blob = await renderPhotoToBlob(photo, settings, format, quality,mode);
+    const filename = exportFilename(index,format,mode);
 
     if (Capacitor.isNativePlatform()) {
         await saveToNative(blob, filename);
@@ -91,7 +102,8 @@ export async function downloadAll(
     settings: Settings,
     format: 'jpeg' | 'png',
     quality: number,
-    onProgress: (current: number, total: number) => void
+    onProgress: (current: number, total: number) => void,
+    mode:ExportMode
 ): Promise<{ method: string; success: boolean; confirmedIds: string[] }> {
     const total = photos.length;
     if (total === 0) return { method: 'none', success: false, confirmedIds: [] };
@@ -102,19 +114,50 @@ export async function downloadAll(
     if (Capacitor.isNativePlatform()) {
         const started=performance.now(),resume=pausePreviewPrefetch();
         try{
-        let nextIndex = 0, completed = 0;
-        const worker = async () => {
-            while (nextIndex < total) {
-                const index = nextIndex++;
-                try {
-                    const blob = await renderPhotoToBlob(photos[index], settings, format, quality);
-                    await saveToNative(blob, generateFilename(index, format, batchTime));
+        let nextIndex=0,completed=0;
+        const memory=(navigator as Navigator & {deviceMemory?:number}).deviceMemory;
+        const pixels=(p:Photo)=>Math.max(p.width*p.height,settings.outputMode==='preset'?settings.presetSize.w*settings.presetSize.h:0);
+        const veryLarge=photos.some(p=>pixels(p)>16000000);
+        const renderSlots=veryLarge||(memory!==undefined&&memory<=2)?1:2;
+        const pendingWrites=new Set<Promise<void>>();
+        let pendingBytes=0;
+        const byteBudget=memory!==undefined&&memory<=2?16*1024*1024:32*1024*1024;
+        let reserve=Promise.resolve();
+        const publish=async(blob:Blob,index:number)=>{
+            // Admission serialized only while reserving queue bytes, not while
+            // rendering/encoding. Overlap a bounded write with the next image.
+            const previous=reserve;let unlock!:()=>void;
+            reserve=new Promise<void>(r=>{unlock=r;});
+            await previous;
+            try{
+                while(pendingWrites.size>=2||(pendingWrites.size>0&&pendingBytes+blob.size>byteBudget))await Promise.race(pendingWrites);
+                pendingBytes+=blob.size;
+                let job:Promise<void>;
+                job=saveToNative(blob,exportFilename(index,format,mode,batchTime)).then(()=>{
                     confirmedIds.push(photos[index].id);
-                } catch (e) { console.error('Native save failed:',e); }
-                finally { onProgress(++completed,total); }
+                }).catch(e=>{console.error('Native save failed:',e);}).finally(()=>{
+                    pendingBytes-=blob.size;pendingWrites.delete(job);onProgress(++completed,total);
+                });
+                pendingWrites.add(job);
+            }finally{unlock();}
+        };
+        const worker=async()=>{
+            while(nextIndex<total){
+                const index=nextIndex++;
+                try{
+                    // Don't render a third high-resolution image while disk is
+                    // congested. Keep at most two writes and bounded renders.
+                    while(pendingWrites.size>=2||pendingBytes>=byteBudget)await Promise.race(pendingWrites);
+                    const blob=await renderPhotoToBlob(photos[index],settings,format,quality,mode);
+                    await publish(blob,index);
+                }catch(e){console.error('Export render failed:',e);onProgress(++completed,total);}
             }
         };
-        await Promise.all(Array.from({length:Math.min(2,total)},worker));
+        await Promise.all(Array.from({length:Math.min(renderSlots,total)},worker));
+        await Promise.all([...pendingWrites]);
+        // Preserve gallery order, irrespective of render completion order.
+        const confirmed=new Set(confirmedIds);
+        confirmedIds.splice(0,confirmedIds.length,...photos.filter(p=>confirmed.has(p.id)).map(p=>p.id));
         return {method:'native-filesystem',success:confirmedIds.length===total,confirmedIds};
         }finally{resume();log('Export batch '+total+' total '+Math.round(performance.now()-started)+'ms');}
     }
@@ -127,8 +170,8 @@ export async function downloadAll(
             });
 
             for (let i = 0; i < total; i++) {
-                const blob = await renderPhotoToBlob(photos[i], settings, format, quality);
-                const filename = generateFilename(i, format,batchTime);
+                const blob = await renderPhotoToBlob(photos[i], settings, format, quality,mode);
+                const filename = exportFilename(i,format,mode,batchTime);
                 const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
                 const writable = await fileHandle.createWritable();
                 await writable.write(blob);
@@ -154,8 +197,8 @@ export async function downloadAll(
         const zip = new JSZip();
 
         for (let i = 0; i < total; i++) {
-            const blob = await renderPhotoToBlob(photos[i], settings, format, quality);
-            const filename = generateFilename(i, format,batchTime);
+            const blob = await renderPhotoToBlob(photos[i], settings, format, quality,mode);
+            const filename = exportFilename(i,format,mode,batchTime);
             zip.file(filename, blob);
             onProgress(i + 1, total);
         }
@@ -165,7 +208,7 @@ export async function downloadAll(
         const y = now.getFullYear();
         const mo = (now.getMonth() + 1).toString().padStart(2, '0');
         const d = now.getDate().toString().padStart(2, '0');
-        const zipName = `Timestamp_${y}${mo}${d}.zip`;
+        const zipName = `${mode==='raw'?'RAW':'Timestamp'}_${y}${mo}${d}.zip`;
 
         if (Capacitor.isNativePlatform()) {
             await saveToNative(zipBlob, zipName);
@@ -181,8 +224,8 @@ export async function downloadAll(
 
     // Tier 4: Sequential downloads
     for (let i = 0; i < total; i++) {
-        const blob = await renderPhotoToBlob(photos[i], settings, format, quality);
-        const filename = generateFilename(i, format,batchTime);
+        const blob = await renderPhotoToBlob(photos[i], settings, format, quality,mode);
+        const filename = exportFilename(i,format,mode,batchTime);
         downloadBlob(blob, filename);
         await delay(400);
         onProgress(i + 1, total);

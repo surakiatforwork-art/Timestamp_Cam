@@ -38,6 +38,68 @@ public final class NativeCameraPlugin extends Plugin {
     private PreviewView previewView;
     private Preview preview;
     private ImageCapture imageCapture;
+    private final ExecutorService gestureExecutor=Executors.newSingleThreadExecutor();
+    private ImageAnalysis gestureAnalysis;
+    private HandGestureEngine gestureEngine;
+    private volatile boolean gestureActive=false;
+    private volatile int gestureConfidencePercent=GestureGate.DEFAULT_CONFIDENCE_PERCENT;
+    private volatile int gestureHoldMs=GestureGate.DEFAULT_HOLD_MS;
+    private boolean gestureRequested=false,gestureFailed=false;
+    private void reportGesture(String state,String label,float score,long elapsed,int hands,float progress,float[] bounds,int width,int height,int handId){
+        JSObject result=new JSObject();result.put("state",state);result.put("gesture",label);result.put("score",score);result.put("elapsedMs",elapsed);result.put("hands",hands);
+        result.put("progress",progress);result.put("handId",handId);
+        if(bounds!=null){JSObject box=new JSObject();box.put("left",bounds[0]);box.put("top",bounds[1]);box.put("right",bounds[2]);box.put("bottom",bounds[3]);box.put("width",width);box.put("height",height);result.put("bounds",box);}
+        notifyListeners("gestureStatus",result);
+    }
+    @PluginMethod public void setGestureActive(PluginCall call){
+        main.post(()->{
+            int percent=GestureGate.clampConfidence(call.getInt("confidencePercent",gestureConfidencePercent));
+            if(percent!=gestureConfidencePercent){
+                gestureConfidencePercent=percent;
+                Log.i(HandGestureEngine.TAG,"Confirmation confidence="+percent+"%");
+            }
+            int hold=GestureGate.clampHoldMs(call.getInt("holdMs",gestureHoldMs));
+            if(hold!=gestureHoldMs){gestureHoldMs=hold;Log.i(HandGestureEngine.TAG,"Confirmation hold="+hold+"ms");}
+            boolean enabled=Boolean.TRUE.equals(call.getBoolean("active",false))&&gestureAnalysis!=null&&!gestureFailed&&foreground;
+            if(gestureActive&&!enabled&&gestureEngine!=null){HandGestureEngine engine=gestureEngine;gestureExecutor.execute(engine::suspend);}
+            if(enabled!=gestureActive)Log.i(HandGestureEngine.TAG,"Analysis active="+enabled);
+            gestureActive=enabled;
+            JSObject status=new JSObject();status.put("active",enabled);status.put("confidencePercent",gestureConfidencePercent);status.put("holdMs",gestureHoldMs);call.resolve(status);
+        });
+    }
+    @PluginMethod public void finishGestureCycle(PluginCall call){
+        main.post(()->{
+            HandGestureEngine engine=gestureEngine;
+            if(engine!=null)gestureExecutor.execute(engine::finishCycle);
+            call.resolve();
+        });
+    }
+    private void clearGesture(){
+        gestureActive=false;gestureFailed=false;
+        if(gestureAnalysis!=null){gestureAnalysis.clearAnalyzer();if(provider!=null)provider.unbind(gestureAnalysis);gestureAnalysis=null;}
+        if(gestureEngine!=null){HandGestureEngine engine=gestureEngine;gestureEngine=null;gestureExecutor.execute(engine::close);}
+    }
+    private ImageAnalysis createGestureAnalysis(int rotation,int token){
+        HandGestureEngine engine=new HandGestureEngine(getContext(),(state,label,score,ms,hands,progress,bounds,width,height,handId)->main.post(()->{
+            if(token!=generation||gestureEngine==null||!gestureActive)return;
+            reportGesture(state,label,score,ms,hands,progress,bounds,width,height,handId);
+            if("error".equals(state)){gestureFailed=true;gestureActive=false;if(gestureAnalysis!=null)gestureAnalysis.clearAnalyzer();}
+        }));
+        gestureEngine=engine;
+        ImageAnalysis analysis=new ImageAnalysis.Builder().setTargetRotation(rotation)
+            .setResolutionSelector(new ResolutionSelector.Builder()
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(new ResolutionStrategy(new Size(640,480),ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build())
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build();
+        analysis.setAnalyzer(gestureExecutor,frame->{
+            if(!gestureActive){frame.close();return;}
+            engine.setConfidencePercent(gestureConfidencePercent);
+            engine.setHoldMs(gestureHoldMs);
+            engine.analyze(frame);
+        });
+        return analysis;
+    }
     private androidx.camera.core.Camera camera;
     private Observer<PreviewView.StreamState> streamObserver;
     private Observer<CameraState> stateObserver;
@@ -136,6 +198,7 @@ public final class NativeCameraPlugin extends Plugin {
             if(id==null||!foreground||getContext().checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){call.reject("Camera unavailable");return;}
             final int token=++generation;close("Camera changed");
             opening=call;startAt=SystemClock.elapsedRealtime();
+            gestureRequested=Boolean.TRUE.equals(call.getBoolean("gesture",false));
             ensureView();
             // A fresh PreviewView prevents a previous lens's STREAMING LiveData
             // from incorrectly marking the next camera ready before its surface is attached.
@@ -171,7 +234,17 @@ public final class NativeCameraPlugin extends Plugin {
                     imageCapture=buildCapture(rotation,captureResolution,false);
                     Log.i(TAG,"ID "+id+" ZSL advertised="+info.isZslSupported()+" realtime="+realtimeSensor);
                     preview.setSurfaceProvider(previewView.getSurfaceProvider());
-                    try{camera=p.bindToLifecycle((LifecycleOwner)getActivity(),selector,preview,imageCapture);}
+                    if(gestureRequested){
+                        try{
+                            gestureAnalysis=createGestureAnalysis(rotation,token);
+                            camera=p.bindToLifecycle((LifecycleOwner)getActivity(),selector,preview,imageCapture,gestureAnalysis);
+                            Log.i(TAG,"Gesture analysis bound for ID "+id);
+                        }catch(Exception e){
+                            Log.w(TAG,"Gesture analysis combination unsupported; retaining normal camera",e);
+                            clearGesture();p.unbind(preview,imageCapture);
+                        }
+                    }
+                    try{if(camera==null)camera=p.bindToLifecycle((LifecycleOwner)getActivity(),selector,preview,imageCapture);}
                     catch(IllegalArgumentException e){
                         if(!zslActive)throw e;
                         Log.w(TAG,"ZSL combination unsupported, using low latency",e);
@@ -192,6 +265,7 @@ public final class NativeCameraPlugin extends Plugin {
                         if(res==null)return;
                         Size size=res.getResolution();boolean portrait=res.getRotationDegrees()%180!=0;
                         JSObject out=new JSObject();out.put("width",portrait?size.getHeight():size.getWidth());
+                        out.put("gestureAvailable",gestureAnalysis!=null);
                         out.put("height",portrait?size.getWidth():size.getHeight());out.put("hasTorch",camera.getCameraInfo().hasFlashUnit());
                         ZoomState zoomState=camera.getCameraInfo().getZoomState().getValue();
                         if(zoomState!=null)out.put("zoomMax",zoomState.getMaxZoomRatio());
@@ -388,6 +462,7 @@ public final class NativeCameraPlugin extends Plugin {
     private void rejectCapture(String msg){timingActive=false;clearShotTimeout();if(taking!=null){taking.reject(msg);taking=null;}}
     private void fail(String msg){Log.e(TAG,msg);generation++;close(msg);JSObject o=new JSObject();o.put("message",msg);notifyListeners("cameraError",o);}
     private void close(String why){
+        clearGesture();
         clearOpenTimeout();if(opening!=null){opening.reject(why);opening=null;}rejectCapture(why);
         if(previewView!=null&&streamObserver!=null)previewView.getPreviewStreamState().removeObserver(streamObserver);
         if(camera!=null&&stateObserver!=null)camera.getCameraInfo().getCameraState().removeObserver(stateObserver);
@@ -398,5 +473,5 @@ public final class NativeCameraPlugin extends Plugin {
     @PluginMethod public void stop(PluginCall call){main.post(()->{generation++;close("Camera stopped");visible=false;applyLayout();call.resolve();});}
     @Override protected void handleOnPause(){main.post(()->{foreground=false;generation++;close("App paused");visible=false;applyLayout();});}
     @Override protected void handleOnResume(){main.post(()->foreground=true);}
-    @Override protected void handleOnDestroy(){main.post(()->{foreground=false;generation++;close("Destroyed");io.shutdown();});}
+    @Override protected void handleOnDestroy(){main.post(()->{foreground=false;generation++;close("Destroyed");io.shutdown();gestureExecutor.shutdown();});}
 }

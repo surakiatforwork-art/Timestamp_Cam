@@ -1,6 +1,6 @@
 import { useBackHandler } from '../../lib/backNavigation';
-import { confirmAction } from '../common/ConfirmDialog';
-import { ChevronLeft, ChevronRight, Download, LoaderCircle, LocateFixed, Map, MapPin, Search, Timer, Trash2, X } from 'lucide-react';
+import { chooseDownloadMode, confirmAction } from '../common/ConfirmDialog';
+import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Layers, Download, LoaderCircle, LocateFixed, Map, MapPin, Search, Timer, Trash2, X } from 'lucide-react';
 import { memo, useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { getPreview, prioritizePreviewMotion } from '../../lib/previewCache';
@@ -12,8 +12,8 @@ import type { DownloadFormat, Photo, Settings as AppSettings } from '../../types
 import DateTimeWheelPicker from '../common/DateTimeWheelPicker';
 
 // Keep only the current photo and its two neighbours rendered at preview resolution.
-const PreviewSlide=memo(function PreviewSlide({ photo, settings, relative }: {
-    photo: Photo; settings: AppSettings; relative: number;
+const PreviewSlide=memo(function PreviewSlide({ photo, settings, relative, group, expanded }: {
+    photo: Photo; settings: AppSettings; relative: number; group?:Photo[]; expanded?:boolean;
 }) {
     const canvas=useRef<HTMLCanvasElement>(null);
     const [ready,setReady]=useState(false);
@@ -39,12 +39,20 @@ const PreviewSlide=memo(function PreviewSlide({ photo, settings, relative }: {
         if(relative===0&&!ready)void getPreview(photo,settings,0).catch(()=>{});
         if(relative!==0&&canvas.current)canvas.current.style.transform='';
     },[relative,ready,photo,settings]);
-    return <div className="preview-slide" data-relative={relative} aria-hidden={relative!==0} style={{left:(relative*100)+'%'}}>
+    const stack=group&&group.length>1;
+    const ratio=settings.outputMode==='preset'?settings.presetSize.w/settings.presetSize.h:photo.width/photo.height;
+    const rear=stack?group.filter(p=>p.id!==photo.id).slice(0,2):[];
+    return <div className="preview-slide" data-relative={relative} data-group={stack?'true':undefined} data-expanded={expanded?'true':undefined} aria-hidden={relative!==0} style={{left:(relative*100)+'%'}}>
+        {rear.map((member,i)=><div key={member.id} className="preview-stack-rear" data-stack-index={i+1} aria-hidden="true" style={{aspectRatio:ratio, '--stack-index':i+1,'--stack-ratio':ratio,zIndex:2-i} as React.CSSProperties}>
+            {member.thumbUrl&&<img src={member.thumbUrl} alt="" draggable={false}/>}
+        </div>)}
+        <div className="preview-stack-front">
         {!ready&&photo.thumbUrl&&<img className="preview-placeholder" src={photo.thumbUrl} alt="" draggable={false}
             style={{objectFit:settings.outputMode==='preset'&&settings.fitMode==='cover'?'cover':'contain'}}/>}
         <canvas ref={canvas} className={relative===0?'active-preview-canvas':''} style={{visibility:ready?'visible':'hidden'}}/>
         {!ready&&!failed&&!photo.thumbUrl&&<span className="loading-spinner" aria-hidden="true"/>}
         {failed&&<span className="preview-load-error">เปิดภาพไม่สำเร็จ</span>}
+        </div>
     </div>;
 });
 
@@ -54,6 +62,22 @@ export default function PreviewModal() {
     const offsetRef = useRef(0);
     const motionRef = useRef<Animation | null>(null);
     const navigationPending = useRef(false);
+    const groupMotion=useRef<Animation[]>([]);
+    const groupMotionToken=useRef(0);
+    const covers=useRef(new globalThis.Map<string,string>());
+    const drawerRef=useRef<HTMLDivElement>(null);
+    const drawerMotion=useRef<Animation|null>(null);
+    const drawerPointer=useRef<{id:number;y:number;height:number;max:number;moved:boolean}|null>(null);
+    const drawerToken=useRef(0);
+    const [settingsOpen,setSettingsOpen]=useState(false);
+    const [drawerMoving,setDrawerMoving]=useState(false);
+    const drawerMovingRef=useRef(false);
+    const groupReveal=useRef<number|null>(null);
+    const lastPhoto=useRef<Photo>();
+    const lastSequence=useRef<string[]>([]);
+    // Use the exact group snapshot supplied by the gallery, including groups
+    // with only one surviving member. Do not independently parse persisted data.
+    const groupDefinitions=state.previewGroups;
     const [transitioning, setTransitioning] = useState(false);
     // Keep the old frame only for the short removal transition, never an original blob.
     const removal = useRef<{target:string; direction:number; outgoing:HTMLCanvasElement|null}|null>(null);
@@ -117,11 +141,47 @@ export default function PreviewModal() {
     const gestureRef = useRef({ startX: 0, startY: 0, startPanX: 0, startPanY: 0, startDistance: 0, startZoom: 1, centerX: 0, centerY: 0 });
 
     const photoById=useMemo(()=>new globalThis.Map(state.photos.map(p=>[p.id,p])),[state.photos]);
-    const photo=photoById.get(state.previewPhotoId??'');
-    const sequence=useMemo(()=>(state.previewSequence??state.photos.map(item=>item.id)).filter(id=>photoById.has(id)),[state.previewSequence,state.photos,photoById]);
+    const livePhoto=photoById.get(state.previewPhotoId??'');
+    if(livePhoto)lastPhoto.current=livePhoto;
+    const photo=livePhoto??(lastPhoto.current?.id===state.previewPhotoId?lastPhoto.current:undefined);
+    const membership=useMemo(()=>new globalThis.Map(groupDefinitions.flatMap(g=>g.members.map(id=>[id,g.id] as const))),[groupDefinitions]);
+    const blocks=useMemo(()=>{
+        const members=new globalThis.Map<string,Photo[]>();
+        for(const p of state.photos){
+            const group=membership.get(p.id);
+            if(group){
+                let list=members.get(group);
+                if(!list){list=[];members.set(group,list);}
+                list.push(p);
+            }
+        }
+        return state.photos.flatMap(p=>{
+            const group=membership.get(p.id), items=group?members.get(group)!:[p];
+            return items[0]?.id===p.id?[{groupId:group??null,items}]:[];
+        });
+    },[state.photos,membership]);
+    const expandedGroup=state.previewGroupId;
+    const currentBlock=blocks.find(b=>b.items.some(p=>p.id===photo?.id));
+    const collapsedGroup=!expandedGroup&&!!currentBlock&&currentBlock.items.length>1;
+    const currentGroup=expandedGroup?blocks.find(b=>b.groupId===expandedGroup):currentBlock;
+    const blockCover=(b:{groupId:string|null;items:Photo[]})=>{
+        const cover=b.groupId?covers.current.get(b.groupId):undefined;
+        return b.items.find(p=>p.id===cover)?.id??b.items[0].id;
+    };
+    const liveSequence=expandedGroup?(currentGroup?.items.map(p=>p.id)??[]):blocks.map(blockCover);
+    if(livePhoto)lastSequence.current=liveSequence;
+    const sequence=livePhoto?liveSequence:lastSequence.current;
     const position = sequence.indexOf(state.previewPhotoId ?? '');
-    const busy = isDownloading || isDeleting || isLoadingGPS || isSearchingLocation || removalTransition;
+    const busy = isDownloading || isDeleting || isLoadingGPS || isSearchingLocation || removalTransition || drawerMoving;
 
+    useLayoutEffect(()=>{
+        const drawer=drawerRef.current;
+        if(drawer)drawer.inert=!settingsOpen||drawerMoving;
+    },[settingsOpen,drawerMoving,collapsedGroup]);
+    useEffect(()=>{
+        if(!collapsedGroup)return;
+        setSettingsOpen(false);markDrawerMoving(false);
+    },[collapsedGroup]);
     useEffect(() => {
         setRemarkDraft(photo?.remark ?? '');
     }, [photo?.id, photo?.remark]);
@@ -129,6 +189,7 @@ export default function PreviewModal() {
     useLayoutEffect(() => {
         // Rebase the keyed slides only after React has committed the new active photo.
         motionRef.current?.cancel(); motionRef.current = null;
+        resetGroupMotion();
         navigationPending.current = false;
         setOffset(0); setTransitioning(false);
         zoomMotion.current?.cancel(); zoomMotion.current = null; lastTap.current = null; tapStart.current = null;
@@ -174,10 +235,17 @@ export default function PreviewModal() {
         ],{duration,easing,fill:'both'}));
         // The safety lock survives React's normal slide rebase and a dropped animation frame.
         removalTimer.current=setTimeout(finish,duration+80);
-    }, [photo?.id]);
+    }, [photo?.id,expandedGroup]);
+    useEffect(()=>{
+        const sheet=modalRef.current;if(!sheet)return;
+        const observer=new ResizeObserver(()=>{if(settingsOpen&&!drawerMovingRef.current)drawerHeight(drawerMaximum());});
+        observer.observe(sheet);return()=>observer.disconnect();
+    },[settingsOpen,collapsedGroup]);
     useEffect(() => () => {
         motionRef.current?.cancel(); motionRef.current = null; navigationPending.current = false;
         zoomMotion.current?.cancel(); dismissMotion.current?.cancel(); backdropMotion.current?.cancel();
+        resetGroupMotion();
+        drawerToken.current++;drawerMotion.current?.cancel();drawerMotion.current=null;
         clearDownloadFlight();
         clearRemovalVisuals();
         if(removal.current)releaseSnapshot(removal.current.outgoing);
@@ -187,12 +255,13 @@ export default function PreviewModal() {
         if (!photo) {closeModal();return true;}
         if(busy || actionLock.current || navigationPending.current || closing.current)return true;
         if(transformRef.current.zoom>1.001){animateTransform(1,0,0);return true;}
+        if(settingsOpen){void settleDrawer(false);return true;}
         void requestClose();
         return true;
     });
     if (!photo) return null;
 
-    const hasUnsavedRemark = () => state.settings.showRemark && remarkDraft.trim() !== (photo.remark ?? '').trim();
+    const hasUnsavedRemark = () => !collapsedGroup && state.settings.showRemark && remarkDraft.trim() !== (photo.remark ?? '').trim();
     function setDismiss(y: number) {
         dismissY.current = Math.max(0,y);
         if (modalRef.current) modalRef.current.style.transform = `translate3d(0,${dismissY.current}px,0)`;
@@ -212,7 +281,7 @@ export default function PreviewModal() {
         if(e.button!==0 || busy || actionLock.current || navigationPending.current || closing.current || pointersRef.current.size || grip.current)return;
         e.currentTarget.setPointerCapture(e.pointerId);
         dismissMotion.current?.cancel();backdropMotion.current?.cancel();
-        setDismiss(0);
+        interruptGroupMotion();setDismiss(0);
         const now=performance.now();
         grip.current={id:e.pointerId,y:e.clientY,time:now,lastY:e.clientY,lastTime:now,speed:0};
     }
@@ -220,14 +289,16 @@ export default function PreviewModal() {
         const g=grip.current;if(!g || g.id!==e.pointerId)return;
         const now=performance.now();
         g.speed=(e.clientY-g.lastY)/Math.max(1,now-g.lastTime);g.lastY=e.clientY;g.lastTime=now;
-        setDismiss(Math.max(0,e.clientY-g.y));
+        if(expandedGroup)setGroupReveal(1-Math.max(0,e.clientY-g.y)/110);
+        else setDismiss(Math.max(0,e.clientY-g.y));
     }
     function gripEnd(e:React.PointerEvent<HTMLDivElement>) {
         const g=grip.current;if(!g || g.id!==e.pointerId)return;
         grip.current=null;
         const dy=e.clientY-g.y;
-        if(e.type==='pointerup' && (dy>90 || (dy>28 && g.speed>.55 && performance.now()-g.lastTime<100)))void requestClose();
-        else restoreDismiss();
+        if(e.type==='pointerup' && (dy>90 || (dy>28 && g.speed>.55 && performance.now()-g.lastTime<100))){
+            if(expandedGroup)void togglePreviewGroup(false);else void requestClose();
+        }else {restoreDismiss();restoreGroupReveal();}
     }
     function revealCard(): HTMLElement | undefined {
         const rail = document.querySelector<HTMLElement>('.gallery-strip');
@@ -244,16 +315,16 @@ export default function PreviewModal() {
         if (a.left < b.left || a.right > b.right) rail.scrollLeft += a.left + a.width/2 - b.left - b.width/2;
         return card;
     }
-    async function requestClose(_swipe = false) {
-        if (closing.current || busy || actionLock.current || navigationPending.current) { restoreDismiss(); return; }
-        if (hasUnsavedRemark()) {
+    async function requestClose(_swipe = false, force = false) {
+        if (closing.current || (!force&&(busy || actionLock.current || navigationPending.current))) { restoreDismiss(); return; }
+        if (!force&&hasUnsavedRemark()) {
             restoreDismiss(); actionLock.current=true;
             const accepted=await confirmAction({title:'Remark ยังไม่ได้บันทึก',message:'ต้องการปิดรูปโดยไม่บันทึกข้อความที่แก้ไขหรือไม่?',action:'ปิดโดยไม่บันทึก',kind:'warning'});
             actionLock.current=false;
             if(!accepted)return;
         }
         closing.current = true;
-        revealCard();
+        if(!force)revealCard();
         if (reducedMotion() || !modalRef.current) { closeModal(); return; }
         setClosingView(true);
         zoomMotion.current?.cancel();
@@ -360,17 +431,21 @@ export default function PreviewModal() {
         old.className='preview-removal-outgoing';old.setAttribute('aria-hidden','true');
         return old;
     }
-    // Prefer the previous photo in the current visual sequence, then the next.
-    // If a group is exhausted, continue in the remaining library.
+    // Previous first, next fallback. Never cross a group boundary on removal,
+    // including confirmed downloads that automatically move a photo to trash.
     function afterRemoval(outgoing:HTMLCanvasElement|null) {
         const previous=sequence[position-1], next=sequence[position+1];
-        const all=state.photos.map(p=>p.id), index=all.indexOf(photo!.id);
-        const target=previous??next??all[index-1]??all[index+1];
-        if(!target){releaseSnapshot(outgoing);closeModal();return;}
-        const direction=previous||(!next&&all[index-1])?-1:1;
-        removal.current={target,direction,outgoing};
+        const target=previous??next;
+        const sourceGroup=membership.get(photo!.id)??null;
+        const targetGroup=target?(membership.get(target)??null):null;
+        // Membership, not active member count, defines the editing boundary.
+        // Never skip a candidate to find another image across that boundary.
+        // A lone surviving group member is still the end of that group.
+        if(!target||sourceGroup!==targetGroup||(!expandedGroup&&sourceGroup!==null)){
+            releaseSnapshot(outgoing);clearDownloadFlight();void requestClose(false,true);return;
+        }
+        removal.current={target,direction:previous?-1:1,outgoing};
         navigationPending.current=true;setTransitioning(true);setRemovalTransition(true);
-        if(!previous&&!next)dispatch({type:'SET_PREVIEW_SEQUENCE',payload:all.filter(id=>id!==photo!.id)});
         dispatch({type:'SET_PREVIEW_PHOTO_ID',payload:target});
     }
     // Animate only a confirmed save, using a small copy of the visible stamped
@@ -422,10 +497,12 @@ export default function PreviewModal() {
         actionLock.current=true; setIsDownloading(true);downloadSaved.current=false;
         let outgoing:HTMLCanvasElement|null=null, transitioned=false;
         try {
+            const mode=await chooseDownloadMode({count:1,format:downloadFormat,autoTrash:state.settings.autoTrashAfterDownload});
+            if(!mode)return;
             if (state.settings.autoTrashAfterDownload && hasUnsavedRemark() &&
                 !await confirmAction({title:'Remark ยังไม่ได้บันทึก',message:'ดาวน์โหลดด้วยข้อมูลที่บันทึกไว้และย้ายภาพไปถังขยะหรือไม่?',action:'ดาวน์โหลด',kind:'warning'})) return;
             const index = state.photos.findIndex(p=>p.id===photo.id);
-            const saved = await downloadOne(photo,state.settings,downloadFormat,jpegQuality,index);
+            const saved = await downloadOne(photo,state.settings,downloadFormat,jpegQuality,index,mode);
             downloadSaved.current=saved.confirmed;
             const flew=saved.confirmed?await playDownloadFlight():false;
             if(saved.confirmed&&state.settings.autoTrashAfterDownload&&!flew)outgoing=snapshotPreview();
@@ -487,10 +564,149 @@ export default function PreviewModal() {
     if (state.settings.showRemark && photo.remark?.trim()) lineCount++;
     const previewInfo = `Preview: ${outputW}×${outputH} • Overlay ${lineCount} บรรทัด`;
     const nearby = [-1, 0, 1].flatMap(relative => {
-        const item = photoById.get(sequence[position + relative]);
-        return item ? [{ item, relative }] : [];
+        const id=sequence[position+relative];
+        const item=photoById.get(id)??(id===photo.id?photo:undefined);
+        const block=expandedGroup?currentGroup:blocks.find(b=>blockCover(b)===id);
+        return item ? [{ item, relative, group:block?.items }] : [];
     });
 
+    // Animate actual card layers directly; only transform/opacity change during
+    // group motion. No per-frame React renders or inherited CSS recalculation.
+    function groupLayers(){
+        const slide=viewportRef.current?.querySelector<HTMLElement>('.preview-slide[data-relative="0"]');
+        return slide?Array.from(slide.querySelectorAll<HTMLElement>('.preview-stack-front,.preview-stack-rear')):[];
+    }
+    function groupPose(node:HTMLElement,p:number):Keyframe{
+        const index=Number(node.dataset.stackIndex??0);
+        if(!index)return {transform:'translate3d('+(-9*(1-p))+'px,'+(7*(1-p))+'px,0) scale('+(.82+.18*p)+')',opacity:1};
+        const distance=(viewportRef.current?.clientWidth??320)*.68;
+        const x=12*index+(index===1?distance:-distance)*p;
+        return {transform:'translate3d('+x+'px,'+(-8*index-14*p)+'px,0) scale('+(.82-.05*p)+') rotate('+((index===1?2:4)*(1-p))+'deg)',opacity:Math.min(1,(1-p)*2.4)};
+    }
+    function paintGroup(node:HTMLElement,p:number){
+        const pose=groupPose(node,p);
+        node.style.transform=String(pose.transform);
+        node.style.opacity=String(pose.opacity);
+    }
+    function resetGroupMotion(){
+        groupMotionToken.current++;
+        groupMotion.current.forEach(a=>a.cancel());groupMotion.current=[];
+        groupReveal.current=null;
+        viewportRef.current?.querySelectorAll<HTMLElement>('.preview-stack-front,.preview-stack-rear').forEach(el=>{el.style.removeProperty('transform');el.style.removeProperty('opacity');});
+    }
+    function interruptGroupMotion(){
+        if(!groupMotion.current.length)return;
+        const layers=groupLayers(), front=layers.find(el=>el.classList.contains('preview-stack-front'));
+        if(front){
+            const matrix=new DOMMatrixReadOnly(getComputedStyle(front).transform);
+            groupReveal.current=Math.max(0,Math.min(1,(matrix.a-.82)/.18));
+        }
+        groupMotionToken.current++;
+        groupMotion.current.forEach(a=>a.cancel());groupMotion.current=[];
+        layers.forEach(el=>paintGroup(el,groupReveal.current??(expandedGroup?1:0)));
+    }
+    function setGroupReveal(value:number){
+        groupReveal.current=Math.max(0,Math.min(1,value));
+        groupLayers().forEach(node=>paintGroup(node,groupReveal.current!));
+    }
+    function animateGroupReveal(target:number,complete:()=>void=()=>{}){
+        interruptGroupMotion();
+        const start=groupReveal.current??(expandedGroup?1:0);
+        const layers=groupLayers();
+        if(reducedMotion()||!layers.length||Math.abs(target-start)<.001){setGroupReveal(target);complete();return;}
+        const token=++groupMotionToken.current;
+        const duration=Math.round(220+Math.abs(target-start)*130);
+        prioritizePreviewMotion(duration+50);
+        groupMotion.current=layers.map(node=>node.animate([groupPose(node,start),groupPose(node,target)],{duration,easing:'cubic-bezier(.18,.78,.20,1)',fill:'both'}));
+        const finish=()=>{
+            if(token!==groupMotionToken.current)return;
+            setGroupReveal(target);groupMotion.current.forEach(a=>a.cancel());groupMotion.current=[];
+            complete();
+        };
+        void Promise.all(groupMotion.current.map(a=>a.finished)).then(finish).catch(()=>{});
+    }
+    function restoreGroupReveal(){if(groupReveal.current!==null)animateGroupReveal(expandedGroup?1:0);}
+
+    function drawerMaximum(){
+        const available=(viewportRef.current?.clientHeight??0)+(drawerRef.current?.clientHeight??0);
+        return Math.max(0,Math.min(360,available*.58,available-100));
+    }
+    function markDrawerMoving(value:boolean){
+        drawerMovingRef.current=value;setDrawerMoving(value);
+    }
+    function drawerHeight(height:number){
+        const el=drawerRef.current;
+        if(el)el.style.height=height+'px';
+    }
+    function stopDrawerMotion(){
+        const el=drawerRef.current;
+        if(!el||!drawerMotion.current)return;
+        const height=el.getBoundingClientRect().height;
+        drawerToken.current++;drawerMotion.current.cancel();drawerMotion.current=null;drawerHeight(height);
+    }
+    function settleDrawer(open:boolean):Promise<void>{
+        const el=drawerRef.current;
+        if(!el)return Promise.resolve();
+        stopDrawerMotion();
+        const start=el.getBoundingClientRect().height,target=open?drawerMaximum():0;
+        const token=++drawerToken.current;
+        markDrawerMoving(true);
+        if(transformRef.current.zoom>1.001)applyTransform(1,0,0);
+        const done=()=>{
+            if(token!==drawerToken.current)return;
+            drawerHeight(target);drawerMotion.current?.cancel();drawerMotion.current=null;
+            setSettingsOpen(open);markDrawerMoving(false);
+        };
+        if(reducedMotion()||Math.abs(target-start)<1){done();return Promise.resolve();}
+        const duration=Math.round(180+Math.min(140,Math.abs(target-start)*.48));
+        prioritizePreviewMotion(duration+60);
+        // The drawer and flex viewport share one boundary, so the fitted image
+        // grows/shrinks continuously instead of jumping after the panel settles.
+        const motion=el.animate([{height:start+'px'},{height:target+'px'}],{duration,easing:'cubic-bezier(.18,.78,.20,1)',fill:'both'});
+        drawerMotion.current=motion;
+        return motion.finished.then(done,()=>{});
+    }
+    function drawerStart(e:React.PointerEvent<HTMLButtonElement>){
+        if(e.button!==0||isDeleting||isDownloading||isLoadingGPS||isSearchingLocation||actionLock.current||navigationPending.current||closing.current||drawerPointer.current)return;
+        stopDrawerMotion();
+        const max=drawerMaximum(),height=drawerRef.current?.getBoundingClientRect().height??0;
+        drawerPointer.current={id:e.pointerId,y:e.clientY,height,max,moved:false};
+        e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    function drawerMove(e:React.PointerEvent<HTMLButtonElement>){
+        const d=drawerPointer.current;if(!d||d.id!==e.pointerId)return;
+        const dy=e.clientY-d.y;
+        if(Math.abs(dy)>6&&!d.moved){d.moved=true;markDrawerMoving(true);if(transformRef.current.zoom>1.001)applyTransform(1,0,0);}
+        if(d.moved){prioritizePreviewMotion();drawerHeight(Math.max(0,Math.min(d.max,d.height-dy)));}
+    }
+    function drawerEnd(e:React.PointerEvent<HTMLButtonElement>){
+        const d=drawerPointer.current;if(!d||d.id!==e.pointerId)return;
+        drawerPointer.current=null;
+        const dy=e.clientY-d.y;
+        if(e.type!=='pointerup'){void settleDrawer(settingsOpen);return;}
+        if(!d.moved){void settleDrawer(!settingsOpen);return;}
+        const open=Math.abs(dy)>36?dy<0:settingsOpen;
+        void settleDrawer(open);
+    }
+    async function togglePreviewGroup(open:boolean){
+        const group=currentGroup;
+        if(!group?.groupId||(!expandedGroup&&group.items.length<2)||busy||actionLock.current||navigationPending.current||closing.current){restoreGroupReveal();return;}
+        if(!open&&hasUnsavedRemark()){
+            restoreGroupReveal();actionLock.current=true;
+            const accepted=await confirmAction({title:'Remark ยังไม่ได้บันทึก',message:'ต้องการหุบกลุ่มโดยไม่บันทึกข้อความหรือไม่?',action:'หุบกลุ่ม',kind:'warning'});
+            actionLock.current=false;if(!accepted)return;
+            setRemarkDraft(photo?.remark??'');
+        }
+        if(transformRef.current.zoom>1.001)applyTransform(1,0,0);
+        navigationPending.current=true;setTransitioning(true);
+        if(!open&&settingsOpen)await settleDrawer(false);
+        // Keep the viewed member as this group's cover for the current preview
+        // session. This makes the same image travel continuously into the stack.
+        if(!open)covers.current.set(group.groupId,photo!.id);
+        animateGroupReveal(open?1:0,()=>{
+            dispatch({type:'SET_PREVIEW_GROUP_ID',payload:open?group.groupId:null});
+        });
+    }
     function cancelMotion() {
         if (motionRef.current) { motionRef.current.cancel(); motionRef.current = null; }
     }
@@ -525,6 +741,7 @@ export default function PreviewModal() {
             if(!accepted)return;
         }
         navigationPending.current = true; setTransitioning(true);
+        if(settingsOpen&&!expandedGroup&&blocks.some(b=>blockCover(b)===id&&b.items.length>1))await settleDrawer(false);
         // A quick flick settles sooner; buttons share the same directional transition.
         const distance = Math.abs(-delta * width - offsetRef.current);
         const duration = Math.max(140, Math.min(270, distance / Math.max(.9, Math.abs(speed)) ));
@@ -604,7 +821,8 @@ export default function PreviewModal() {
         }
     };
     const startGesture = (event: React.PointerEvent<HTMLDivElement>) => {
-        if (event.button !== 0 || grip.current || busy || actionLock.current || closing.current || navigationPending.current || pointersRef.current.size >= 2) return;
+        if (event.button !== 0 || grip.current || busy || actionLock.current || closing.current || navigationPending.current || pointersRef.current.size >= 2 || (collapsedGroup&&pointersRef.current.size>0)) return;
+        interruptGroupMotion();
         interruptZoom();
         dismissMotion.current?.cancel(); backdropMotion.current?.cancel(); setDismiss(0);
         if (pointersRef.current.size === 0) {
@@ -636,7 +854,12 @@ export default function PreviewModal() {
             const dx = event.clientX - swipe.x, dy = event.clientY - swipe.y;
             if (!swipe.axis && Math.max(Math.abs(dx), Math.abs(dy)) >= 8)
                 swipe.axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'x' : 'y';
-            if (swipe.axis === 'y') { setDismiss(Math.max(0,dy)*.85); if (Math.abs(dy)>10) lastTap.current=null; }
+            if (swipe.axis === 'y') {
+                if(collapsedGroup)setGroupReveal(Math.max(0,-dy)/110);
+                else if(expandedGroup)setGroupReveal(1-Math.max(0,dy)/110);
+                else setDismiss(Math.max(0,dy)*.85);
+                if (Math.abs(dy)>10) lastTap.current=null;
+            }
             if (swipe.axis === 'x') {
                 const now = performance.now(), dt = Math.max(1, now - swipe.lastTime);
                 swipe.speed = swipe.speed * .25 + (event.clientX - swipe.lastX) / dt * .75;
@@ -667,14 +890,19 @@ export default function PreviewModal() {
             if (event.type === 'pointerup' && swipe.axis === 'x' && pointersRef.current.size === 1
                 && transformRef.current.zoom <= 1.001 && Math.abs(dx) > Math.abs(dy) * 1.25 && (Math.abs(dx) >= threshold || flick))
                 navigatePhoto(dx < 0 ? 1 : -1, speed);
-            else if (event.type === 'pointerup' && swipe.axis === 'y' && dy >= Math.min(95,(viewportRef.current?.clientHeight ?? 300)*.32) && dy > Math.abs(dx)*1.35) requestClose(true);
-            else { snapBack(); restoreDismiss(); }
+            else if (event.type === 'pointerup' && swipe.axis === 'y' && Math.abs(dy) >= Math.min(95,(viewportRef.current?.clientHeight ?? 300)*.32) && Math.abs(dy) > Math.abs(dx)*1.35){
+                if(collapsedGroup&&dy<0)void togglePreviewGroup(true);
+                else if(expandedGroup&&dy>0)void togglePreviewGroup(false);
+                else if(dy>0)void requestClose(true);
+                else restoreGroupReveal();
+            }else { snapBack(); restoreDismiss(); restoreGroupReveal(); }
         }
         const only = pointersRef.current.size === 1;
         const tap = tapStart.current;
         if (only && event.type === 'pointerup' && tap && performance.now()-tap.time < 280 && Math.hypot(event.clientX-tap.x,event.clientY-tap.y)<10 && !closing.current && !navigationPending.current) {
             const previous=lastTap.current, now=performance.now();
-            if(previous && now-previous.time<320 && Math.hypot(event.clientX-previous.x,event.clientY-previous.y)<32) {
+            if(collapsedGroup){lastTap.current=null;void togglePreviewGroup(true);}
+            else if(previous && now-previous.time<320 && Math.hypot(event.clientX-previous.x,event.clientY-previous.y)<32) {
                 lastTap.current=null; doubleTap(event.clientX,event.clientY);
             } else lastTap.current={x:event.clientX,y:event.clientY,time:now};
         } else if (only) {
@@ -698,7 +926,8 @@ export default function PreviewModal() {
             <div ref={modalRef} className="modal-content preview-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-sheet-title" onClick={(e) => e.stopPropagation()}>
                 <div className="preview-sheet-grip" aria-hidden="true" onPointerDown={gripStart} onPointerMove={gripMove} onPointerUp={gripEnd} onPointerCancel={gripEnd} onLostPointerCapture={gripEnd}><span/></div>
                 <div className="modal-header">
-                    <h2 id="preview-sheet-title">รูปที่ {position + 1} / {sequence.length}</h2>
+                    <h2 id="preview-sheet-title">{collapsedGroup?'กลุ่ม · '+currentGroup!.items.length+' รูป':'รูปที่ '+(position+1)+' / '+sequence.length}</h2>
+                    {expandedGroup&&<button type="button" className="preview-group-collapse" disabled={busy||transitioning} onClick={()=>void togglePreviewGroup(false)}><ChevronDown size={16}/><span>หุบกลุ่ม</span></button>}
                     <button className="icon-btn" aria-label="ปิดตัวอย่างภาพ" disabled={busy || transitioning} onClick={() => requestClose()}><X className="ui-icon" aria-hidden="true" /></button>
                 </div>
 
@@ -708,17 +937,27 @@ export default function PreviewModal() {
                     onPointerUp={endGesture} onPointerCancel={endGesture} onLostPointerCapture={endGesture}
                     >
                     <div className="preview-track" ref={trackRef}>
-                        {nearby.map(({ item, relative }) => <PreviewSlide key={item.id} photo={item} settings={state.settings} relative={relative} />)}
+                        {nearby.map(({ item, relative,group }) => <PreviewSlide key={item.id} photo={item} settings={state.settings} relative={relative} group={group} expanded={!!expandedGroup} />)}
                     </div>
                 </div>
 
                 <div className="preview-navigation">
                     <button type="button" className="preview-step" aria-label="รูปก่อนหน้า" disabled={position <= 0 || busy || transitioning} onClick={() => navigatePhoto(-1)}><ChevronLeft className="ui-icon" aria-hidden="true" /></button>
-                    <div className="preview-info">{previewInfo}{sequence.length > 1 && <small>{position + 1} / {sequence.length} · {zoomed ? 'แตะสองครั้งเพื่อคืนขนาด' : 'ปัดซ้าย–ขวา · แตะสองครั้งเพื่อซูม'}</small>}</div>
+                    <div className="preview-info">{collapsedGroup?<><Layers size={14}/> {currentGroup!.items.length} รูป<small>ปัดขึ้นหรือแตะเพื่อขยาย</small></>:previewInfo}{!collapsedGroup&&sequence.length > 1 && <small>{position + 1} / {sequence.length} · {zoomed ? 'แตะสองครั้งเพื่อคืนขนาด' : 'ปัดซ้าย–ขวา · แตะสองครั้งเพื่อซูม'}</small>}</div>
                     <button type="button" className="preview-step" aria-label="รูปถัดไป" disabled={position < 0 || position >= sequence.length - 1 || busy || transitioning} onClick={() => navigatePhoto(1)}><ChevronRight className="ui-icon" aria-hidden="true" /></button>
                 </div>
 
-                <div className="preview-controls" style={{ pointerEvents: transitioning || busy ? 'none' : undefined }}>
+                {collapsedGroup?<div className="preview-group-summary">
+                    <button className="btn btn-primary" disabled={busy||transitioning} onClick={()=>void togglePreviewGroup(true)}><ChevronUp size={18}/> ขยายกลุ่ม</button>
+                    <small>ปัดซ้าย–ขวาเพื่อดูรูปหรือกลุ่มถัดไป</small>
+                </div>:<>
+                <button type="button" className="preview-settings-grip" aria-expanded={settingsOpen} aria-controls="preview-photo-settings" disabled={transitioning||isDownloading||isDeleting}
+                    onPointerDown={drawerStart} onPointerMove={drawerMove} onPointerUp={drawerEnd} onPointerCancel={drawerEnd} onLostPointerCapture={drawerEnd}
+                    onClick={e=>{if(e.detail===0&&!actionLock.current&&!navigationPending.current)void settleDrawer(!settingsOpen);}}>
+                    <span className="preview-settings-handle"/><span className="preview-settings-label">{settingsOpen?<ChevronDown size={17}/>:<ChevronUp size={17}/>} ตั้งค่าภาพ</span>
+                </button>
+                <div id="preview-photo-settings" className="preview-settings-drawer" data-open={settingsOpen?'true':'false'} data-moving={drawerMoving?'true':'false'} ref={drawerRef} aria-hidden={!settingsOpen}>
+                <div className="preview-controls" style={{ pointerEvents: transitioning || busy || !settingsOpen ? 'none' : undefined }}>
                     {/* Time settings for this photo */}
                     <div className="preview-section">
                         <h4>เวลาสำหรับรูปนี้</h4>
@@ -833,6 +1072,7 @@ export default function PreviewModal() {
                     </div>
                 </div>
 
+                </div>
                 <div className="preview-actions" style={{ pointerEvents: transitioning || busy ? 'none' : undefined }}>
                     <button
                         ref={downloadButtonRef}
@@ -846,6 +1086,7 @@ export default function PreviewModal() {
                         <Trash2 className="ui-icon" aria-hidden="true" /> ลบรูปนี้
                     </button>
                 </div>
+                </>}
             </div>
         </div>
     );

@@ -19,6 +19,9 @@ import org.json.JSONArray;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -32,9 +35,19 @@ public class PhotoStoragePlugin extends Plugin {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private SQLiteOpenHelper helper;
     private static final int CHUNK_SIZE = 256 * 1024;
+    private static final String SOURCE_PREFIX="timestamp-export-source-";
+    private final HashSet<String> exportSources=new HashSet<>();
+    private void cleanOldExportSources(){
+        File[] files=getContext().getCacheDir().listFiles();
+        if(files!=null)for(File f:files)if(f.isFile()&&f.getName().startsWith(SOURCE_PREFIX))f.delete();
+    }
+    private void releaseExportSource(String path){
+        if(path!=null&&exportSources.remove(path))new File(path).delete();
+    }
 
     @Override
     public void load() {
+        executor.execute(this::cleanOldExportSources);
         helper = new SQLiteOpenHelper(getContext(), "timestamp-library.db", null, 1, database -> {
             // Android's default corruption handler deletes the database. Preserve it
             // for recovery and report an error instead of creating an empty library.
@@ -78,7 +91,15 @@ public class PhotoStoragePlugin extends Plugin {
     public void execute(PluginCall call) {
         executor.execute(() -> {
             try {
+                String requested=call.getString("operation","");
+                // Temporary binary reads never alter the durable photo library.
+                if("releaseSource".equals(requested)){
+                    releaseExportSource(call.getString("nativePath"));call.resolve(new JSObject());return;
+                }
                 SQLiteDatabase db = helper.getWritableDatabase();
+                if("read".equals(requested)){
+                    call.resolve(perform(db,call));return;
+                }
                 db.beginTransaction();
                 JSObject result;
                 try {
@@ -157,12 +178,27 @@ public class PhotoStoragePlugin extends Plugin {
             case "read": {
                 JSONObject metadata = readMetadata(db, id);
                 if (metadata == null) break;
-                byte[] image = readImage(db, id);
                 result.put("record", metadata);
-                result.put("image", Base64.encodeToString(image, Base64.NO_WRAP));
+                String mime;
                 try (Cursor cursor = db.rawQuery("SELECT mime FROM photos WHERE id=?", new String[]{id})) {
-                    cursor.moveToFirst();
-                    result.put("mime", cursor.getString(0));
+                    if(!cursor.moveToFirst())throw new IOException("Missing photo MIME");
+                    mime=cursor.getString(0);
+                    result.put("mime",mime);
+                }
+                if(Boolean.TRUE.equals(call.getBoolean("binary",false))){
+                    // The UI receives a short-lived private cache path rather than
+                    // a large Base64 JSON string. Never accept arbitrary file paths.
+                    String suffix="image/png".equals(mime)?".png":"image/webp".equals(mime)?".webp":".jpg";
+                    File file=File.createTempFile(SOURCE_PREFIX,suffix,getContext().getCacheDir());
+                    try {
+                        long size;
+                        try(OutputStream out=new FileOutputStream(file)){size=streamImage(db,id,out);}
+                        String path=file.getCanonicalPath();
+                        exportSources.add(path);result.put("nativePath",path);result.put("size",size);
+                    }catch(Exception error){file.delete();throw error;}
+                }else{
+                    byte[] image=readImage(db,id);
+                    result.put("image",Base64.encodeToString(image,Base64.NO_WRAP));
                 }
                 break;
             }
@@ -301,12 +337,17 @@ public class PhotoStoragePlugin extends Plugin {
         return result;
     }
 
-    private byte[] readImage(SQLiteDatabase db, String id) throws Exception {
-        ByteArrayOutputStream image = new ByteArrayOutputStream();
-        try (Cursor cursor = db.rawQuery("SELECT data FROM image_chunks WHERE photo_id=? ORDER BY sequence", new String[]{id})) {
-            while (cursor.moveToNext()) image.write(cursor.getBlob(0));
+    private long streamImage(SQLiteDatabase db,String id,OutputStream out)throws Exception{
+        long size=0;
+        try(Cursor cursor=db.rawQuery("SELECT data FROM image_chunks WHERE photo_id=? ORDER BY sequence",new String[]{id})){
+            while(cursor.moveToNext()){byte[] chunk=cursor.getBlob(0);out.write(chunk);size+=chunk.length;}
         }
-        if (image.size() == 0) throw new IllegalStateException("Missing image bytes for " + id);
+        if(size==0)throw new IllegalStateException("Missing image bytes for "+id);
+        return size;
+    }
+    private byte[] readImage(SQLiteDatabase db, String id) throws Exception {
+        ByteArrayOutputStream image=new ByteArrayOutputStream();
+        streamImage(db,id,image);
         return image.toByteArray();
     }
 
@@ -395,7 +436,10 @@ public class PhotoStoragePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        executor.execute(() -> helper.close());
+        executor.execute(() -> {
+            for(String path:new ArrayList<>(exportSources))releaseExportSource(path);
+            helper.close();
+        });
         executor.shutdown();
     }
 }

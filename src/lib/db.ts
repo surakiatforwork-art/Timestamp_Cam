@@ -9,6 +9,8 @@ interface StorageResult {
     ids?: string[];
     record?: StoredMetadata;
     image?: string;
+    nativePath?: string;
+    size?: number;
     mime?: string;
     thumbnail?: string;
     summaries?: {record: StoredMetadata; thumbnail?: string}[];
@@ -21,6 +23,7 @@ interface PhotoStoragePlugin {
         record?: StoredMetadata;
         image?: string;
         nativePath?: string;
+        binary?: boolean;
         mime?: string;
         updates?: Partial<StoredMetadata>;
         trash?: boolean;
@@ -131,6 +134,33 @@ async function readPhotos(ids:string[],onProgress?:LoadProgress,signal?:AbortSig
     return records;
 }
 
+// Native originals travel as bytes over Capacitor's local file handler.
+ // Older builds and restricted WebViews keep the legacy bridge fallback.
+async function readOriginalBinary(id:string):Promise<Blob>{
+    let path:string|undefined;
+    try{
+        const result=await storage.execute({operation:'read',id,binary:true});
+        path=result.nativePath;
+        if(path){
+            const response=await fetch(Capacitor.convertFileSrc(path),{cache:'no-store'});
+            if(!response.ok)throw Error('Local image read failed');
+            const blob=await response.blob();
+            if(!blob.size||(result.size!==undefined&&blob.size!==result.size))throw Error('Incomplete binary image');
+            const mime=result.mime??'image/jpeg';
+            return blob.type===mime?blob:blob.slice(0,blob.size,mime);
+        }
+        if(result.image)return decodeBlob(result.image,result.mime??'image/jpeg');
+        if(!result.record)throw Error('Original no longer exists');
+    }catch(error){
+        console.warn('Binary original read fallback:',error);
+    }finally{
+        if(path)void storage.execute({operation:'releaseSource',nativePath:path}).catch(()=>{});
+    }
+    const record=await readPhoto(id);
+    if(!record)throw Error('Original no longer exists');
+    return record.baseBlob;
+}
+
 // Keep only a small, bounded cache of compressed originals (not decoded bitmaps).
 // Object identity prevents stale data from a replaced or edited record.
 const originalCache=new Map<LibraryRecord,Blob>();
@@ -145,9 +175,7 @@ export async function getOriginalBlob(photo:LibraryRecord):Promise<Blob> {
     const pending=originalReads.get(photo);
     if(pending)return pending;
     const read=(async()=>{
-        const record=await readPhoto(photo.id);
-        if(!record)throw new Error('Original no longer exists');
-        const blob=record.baseBlob;
+        const blob=await readOriginalBinary(photo.id);
         if(blob.size<=ORIGINAL_CACHE_BYTES){
             originalCache.set(photo,blob);originalCacheBytes+=blob.size;
             while(originalCache.size>4||originalCacheBytes>ORIGINAL_CACHE_BYTES){

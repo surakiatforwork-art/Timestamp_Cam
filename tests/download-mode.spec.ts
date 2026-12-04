@@ -1,0 +1,48 @@
+import {test,expect} from '@playwright/test';
+test('raw export omits all overlays and preserves size, format and mirror',async({page})=>{
+    await page.goto('/');
+    const result=await page.evaluate(async()=>{
+        const {renderPhotoToCanvas,renderPhotoToBlob}=await import('/src/lib/canvas.ts');
+        const {DEFAULT_SETTINGS}=await import('/src/lib/settings.ts');
+        const source=document.createElement('canvas');source.width=400;source.height=300;
+        const c=source.getContext('2d')!;
+        c.fillStyle='#d02020';c.fillRect(0,0,200,300);c.fillStyle='#2020d0';c.fillRect(200,0,200,300);
+        const blob=await new Promise<Blob>(r=>source.toBlob(v=>r(v!),'image/png'));
+        const photo={id:'raw-fixture',baseBlob:blob,width:400,height:300,createdAtISO:'2026-01-01T00:00:00Z',timeMode:'custom' as const,timeValueISO:'2026-01-01T00:00:00Z',sourceName:'fixture',fromFrontMirror:true,thumbUrl:'',remark:'Remark',locationAddress:'Example'};
+        const settings={...DEFAULT_SETTINGS,locationEnabled:true,showRemark:true,fontMode:'fixed' as const,fontFixedPx:24};
+        const stamp=await renderPhotoToCanvas(photo,settings);
+        const raw=await renderPhotoToBlob(photo,settings,'png',1,'raw');
+        const img=await createImageBitmap(raw);
+        const canvas=document.createElement('canvas');canvas.width=img.width;canvas.height=img.height;
+        const ctx=canvas.getContext('2d')!;ctx.drawImage(img,0,0);img.close();
+        const expected=c.getImageData(0,0,400,300).data,actual=ctx.getImageData(0,0,400,300).data,stamped=stamp.getContext('2d')!.getImageData(0,0,400,300).data;
+        const equal=expected.every((v,i)=>v===actual[i]);
+        const changed=stamped.some((v,i)=>v!==actual[i]);
+        const preset=await renderPhotoToBlob(photo,{...settings,outputMode:'preset',presetSize:{w:200,h:200},fitMode:'contain'},'jpeg',.8,'raw');
+        const p=await createImageBitmap(preset);const size=[p.width,p.height];p.close();
+        return {equal,changed,size,mime:preset.type};
+    });
+    expect(result).toEqual({equal:true,changed:true,size:[200,200],mime:'image/jpeg'});
+});
+test('download selector cancels without saving, resets default, and passes RAW to actual download',async({page})=>{
+    await page.goto('/');
+    await expect(page.locator('.shutter-btn')).toBeEnabled();
+    await page.locator('.shutter-btn').click();
+    await expect(page.locator('.thumbnail')).toHaveCount(1);
+    await page.locator('.thumbnail').first().click();
+    const button=page.locator('.preview-actions .btn-primary'),dialog=page.locator('.download-mode-card');
+    await button.click();
+    await expect(dialog.locator('[data-mode="stamp"]')).toHaveAttribute('aria-checked','true');
+    await dialog.locator('[data-mode="raw"]').click();
+    await page.evaluate(()=>window.dispatchEvent(new Event('native-app-back')));
+    await expect(dialog).toHaveCount(0);await expect(button).toBeEnabled();
+    await expect(page.locator('.thumbnail')).toHaveCount(1);
+    await button.click();await expect(dialog.locator('[data-mode="stamp"]')).toHaveAttribute('aria-checked','true');
+    await dialog.locator('[data-mode="raw"]').click();
+    const file=page.waitForEvent('download');
+    await dialog.locator('.btn-primary').click();
+    expect((await file).suggestedFilename()).toMatch(/^RAW_.*\.jpg$/);
+    await expect(button).toBeEnabled();
+    await expect(page.locator('.thumbnail')).toHaveCount(1);
+    await button.click();await dialog.locator('.btn-secondary').click();await expect(button).toBeEnabled();
+});

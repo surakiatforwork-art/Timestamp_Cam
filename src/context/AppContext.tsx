@@ -36,6 +36,8 @@ interface AppState {
     activeModal: ModalType;
     previewPhotoId: string | null;
     previewSequence: string[] | null;
+    previewGroupId: string | null;
+    previewGroups: {id:string;members:string[]}[];
 
     // Toast
     toasts: ToastMessage[];
@@ -74,6 +76,8 @@ type Action =
     | { type: 'SET_ACTIVE_MODAL'; payload: ModalType }
     | { type: 'SET_PREVIEW_PHOTO_ID'; payload: string | null }
     | { type: 'SET_PREVIEW_SEQUENCE'; payload: string[] | null }
+    | { type: 'SET_PREVIEW_GROUP_ID'; payload: string | null }
+    | { type: 'SET_PREVIEW_GROUPS'; payload: AppState['previewGroups'] }
     | { type: 'ADD_TOAST'; payload: ToastMessage }
     | { type: 'REMOVE_TOAST'; payload: string }
     | { type: 'SET_DOWNLOAD_PROGRESS'; payload: { current: number; total: number } | null }
@@ -98,6 +102,8 @@ const initialState: AppState = {
     activeModal: 'none',
     previewPhotoId: null,
     previewSequence: null,
+    previewGroupId: null,
+    previewGroups: [],
     toasts: [],
     downloadProgress: null,
     importProgress: null,
@@ -208,6 +214,10 @@ function appReducer(state: AppState, action: Action): AppState {
             return { ...state, settings: { ...DEFAULT_SETTINGS } };
         case 'SET_ACTIVE_MODAL':
             return { ...state, activeModal: action.payload };
+        case 'SET_PREVIEW_GROUPS':
+            return {...state,previewGroups:action.payload};
+        case 'SET_PREVIEW_GROUP_ID':
+            return { ...state, previewGroupId: action.payload };
         case 'SET_PREVIEW_SEQUENCE':
             return { ...state, previewSequence: action.payload };
         case 'SET_PREVIEW_PHOTO_ID':
@@ -241,7 +251,7 @@ interface AppContextType {
     permanentlyDeleteTrashPhotos: (ids: string[]) => Promise<void>;
     clearTrash: () => Promise<void>;
     showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
-    openPreview: (photoId: string, sequence?: string[]) => void;
+    openPreview: (photoId: string, sequence?: string[], groupId?:string, groups?:AppState['previewGroups']) => void;
     closeModal: () => void;
     videoRef: React.RefObject<HTMLVideoElement>;
     retryPhotoStorage: () => void;
@@ -415,7 +425,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, []);
 
     // Open preview
-    const openPreview = useCallback((photoId: string, sequence?: string[]) => {
+    const openPreview = useCallback((photoId: string, sequence?: string[], groupId?:string, groups:AppState['previewGroups']=[]) => {
+        dispatch({type:'SET_PREVIEW_GROUPS',payload:groups});
+        dispatch({ type: 'SET_PREVIEW_GROUP_ID', payload:groupId??null });
         dispatch({ type: 'SET_PREVIEW_SEQUENCE', payload: sequence ?? null });
         dispatch({ type: 'SET_PREVIEW_PHOTO_ID', payload: photoId });
         dispatch({ type: 'SET_ACTIVE_MODAL', payload: 'preview' });
@@ -426,6 +438,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         dispatch({ type: 'SET_ACTIVE_MODAL', payload: 'none' });
         dispatch({ type: 'SET_PREVIEW_PHOTO_ID', payload: null });
         dispatch({ type: 'SET_PREVIEW_SEQUENCE', payload: null });
+        dispatch({ type: 'SET_PREVIEW_GROUP_ID', payload:null });
+        dispatch({type:'SET_PREVIEW_GROUPS',payload:[]});
     }, []);
 
     return (

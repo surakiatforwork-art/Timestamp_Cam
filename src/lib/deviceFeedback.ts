@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 
 interface DeviceFeedbackPlugin {
     setShutterEnabled(options: { enabled: boolean }): Promise<void>;
+    setCameraKeepScreenOn(options:{enabled:boolean}):Promise<void>;
     vibrate(options: { duration: number }): Promise<void>;
 }
 
@@ -20,4 +21,8 @@ export function vibrateForTick(): void {
 }
 export function setHardwareShutter(enabled: boolean): void {
     if (Capacitor.isNativePlatform()) void DeviceFeedback.setShutterEnabled({ enabled }).catch(() => {});
+}
+
+export function setCameraKeepScreenOn(enabled:boolean):void {
+    if(Capacitor.isNativePlatform())void DeviceFeedback.setCameraKeepScreenOn({enabled}).catch(()=>{});
 }

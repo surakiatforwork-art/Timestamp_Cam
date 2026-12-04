@@ -3,6 +3,22 @@ import type { Settings, PresetSize, CameraLensPreference, CameraLensPreferences 
 
 const SETTINGS_KEY = 'timestamp-settings';
 
+export const GESTURE_HOLD_MIN=200;
+export const GESTURE_HOLD_MAX=1000;
+export const GESTURE_HOLD_STEP=50;
+export const GESTURE_HOLD_DEFAULT=300;
+export function normalizeGestureHold(value:unknown):number{
+    return typeof value==='number'&&Number.isFinite(value)?Math.max(GESTURE_HOLD_MIN,Math.min(GESTURE_HOLD_MAX,Math.round(value/GESTURE_HOLD_STEP)*GESTURE_HOLD_STEP)):GESTURE_HOLD_DEFAULT;
+}
+export const GESTURE_COUNTDOWN_MIN=1;
+export const GESTURE_COUNTDOWN_MAX=3;
+export const GESTURE_COUNTDOWN_STEP=.05;
+export const GESTURE_COUNTDOWN_DEFAULT=1.40;
+export const GESTURE_CONFIDENCE_DEFAULT=35;
+export function normalizeGestureCountdown(value:unknown):number{
+    return typeof value==='number'&&Number.isFinite(value)?Math.max(GESTURE_COUNTDOWN_MIN,Math.min(GESTURE_COUNTDOWN_MAX,Math.round(value*20)/20)):GESTURE_COUNTDOWN_DEFAULT;
+}
+
 // Available preset sizes (portrait and landscape)
 export const PRESET_SIZES: PresetSize[] = [
     // Portrait
@@ -23,6 +39,10 @@ export const DEFAULT_SETTINGS: Settings = {
     cameraLensPreferences: { environment: null, user: null },
     cameraEngine: Capacitor.getPlatform()==="android"?"native":"webview",
     nativeCaptureMode: "instant",
+    gestureRecognitionEnabled: true,
+    gestureCountdownSeconds: GESTURE_COUNTDOWN_DEFAULT,
+    gestureConfidencePercent: GESTURE_CONFIDENCE_DEFAULT,
+    gestureHoldMs: GESTURE_HOLD_DEFAULT,
     nativeLensPreferences: { environment: null, user: null },
     globalTimeMode: 'now',
     globalCustomTime: new Date().toISOString(),
@@ -76,7 +96,7 @@ export function loadSettings(): Settings {
             const preferences:CameraLensPreferences={environment:valid(parsed.cameraLensPreferences?.environment),user:valid(parsed.cameraLensPreferences?.user)};
             // Migrate the previous single selection only when the per-side store does not exist.
             if(!parsed.cameraLensPreferences)preferences[facing]=valid({id:parsed.cameraDeviceId,label:''});
-            return { ...DEFAULT_SETTINGS, ...parsed, cameraDeviceId: preferences[facing]?.id??null, cameraFacingMode: facing, cameraLensPreferences:preferences, cameraEngine:Capacitor.getPlatform()!=="android"?"webview":parsed.cameraEngine==="webview"?"webview":"native", nativeCaptureMode:parsed.nativeCaptureMode==="quality"?"quality":"instant", nativeLensPreferences:{environment:valid(parsed.nativeLensPreferences?.environment),user:valid(parsed.nativeLensPreferences?.user)}, globalTimeMode: 'now', locationMode: parsed.locationMode ?? (parsed.latitude != null && parsed.longitude != null ? 'manual' : 'gps') };
+            return { ...DEFAULT_SETTINGS, ...parsed, gestureHoldMs:normalizeGestureHold(parsed.gestureHoldMs), gestureConfidencePercent:Number.isFinite(parsed.gestureConfidencePercent)?Math.max(20,Math.min(90,Math.round(parsed.gestureConfidencePercent))):GESTURE_CONFIDENCE_DEFAULT, gestureCountdownSeconds:normalizeGestureCountdown(parsed.gestureCountdownSeconds), cameraDeviceId: preferences[facing]?.id??null, cameraFacingMode: facing, cameraLensPreferences:preferences, cameraEngine:Capacitor.getPlatform()!=="android"?"webview":parsed.cameraEngine==="webview"?"webview":"native", nativeCaptureMode:parsed.nativeCaptureMode==="quality"?"quality":"instant", nativeLensPreferences:{environment:valid(parsed.nativeLensPreferences?.environment),user:valid(parsed.nativeLensPreferences?.user)}, globalTimeMode: 'now', locationMode: parsed.locationMode ?? (parsed.latitude != null && parsed.longitude != null ? 'manual' : 'gps') };
         }
     } catch (e) {
         console.error('Failed to load settings:', e);

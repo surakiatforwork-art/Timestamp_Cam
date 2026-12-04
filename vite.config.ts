@@ -7,6 +7,7 @@ export default defineConfig({
     build: {
         outDir: 'dist',
         assetsDir: 'assets',
+        ...(process.env.TIMESTAMP_STAMP_BENCH==='1'?{rollupOptions:{input:{main:'index.html',bench:'tests/native-stamp-bench.html'}}}:{}),
     },
     server: {
         host: true,

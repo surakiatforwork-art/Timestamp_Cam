@@ -62,7 +62,8 @@ export default function BottomControls() {
     useLayoutEffect(() => {
         const shutter = () => { void handleCapture(); };
         window.addEventListener('native-hardware-shutter', shutter);
-        return () => window.removeEventListener('native-hardware-shutter', shutter);
+        window.addEventListener('timestamp-gesture-shutter', shutter);
+        return () => {window.removeEventListener('native-hardware-shutter', shutter);window.removeEventListener('timestamp-gesture-shutter', shutter);};
     });
     const canCapture = cameraOn && cameraStatus === 'ready' && !isCapturing && !pickerOpen;
     const canSwitchCamera = cameraOn && hasMultipleCameras && cameraStatus === 'ready' && !isCapturing;

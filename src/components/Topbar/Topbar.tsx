@@ -5,6 +5,7 @@ import { useApp } from '../../context/AppContext';
 import { useCamera } from '../../hooks/useCamera';
 import { Camera } from '@capacitor/camera';
 import { downloadAll } from '../../lib/download';
+import { chooseDownloadMode } from '../common/ConfirmDialog';
 import { finishDownload } from '../../lib/downloadCleanup';
 import { log } from '../../lib/logger';
 
@@ -75,7 +76,9 @@ export default function Topbar() {
     const handleDownloadAll = async () => {
         if (state.photos.length === 0 || state.downloadProgress || state.importProgress || pickerLock.current) return;
 
-        log('Starting download all');
+        const mode=await chooseDownloadMode({count:state.photos.length,format:'jpeg',autoTrash:state.settings.autoTrashAfterDownload});
+        if(!mode)return;
+        log('Starting download all: '+mode);
         dispatch({ type: 'SET_DOWNLOAD_PROGRESS', payload: { current: 0, total: state.photos.length } });
 
         try {
@@ -86,7 +89,7 @@ export default function Topbar() {
                 0.92,
                 (current, total) => {
                     dispatch({ type: 'SET_DOWNLOAD_PROGRESS', payload: { current, total } });
-                }
+                },mode
             );
 
             await finishDownload(result,state.photos.length,state.settings.autoTrashAfterDownload,trashPhotos,showToast);
@@ -119,6 +122,10 @@ export default function Topbar() {
             <div className="topbar-center" aria-hidden="true" />
 
             <div className="topbar-right">
+                <button className="icon-btn" onClick={()=>void handleImport()} disabled={busy} title="นำเข้ารูป" aria-label="นำเข้ารูป">
+                    {picking||state.importProgress?<LoaderCircle className="ui-icon spinning" aria-hidden="true"/>:<ImagePlus className="ui-icon" aria-hidden="true"/>}
+                </button>
+
                 {/* Download All */}
                 <button
                     className="icon-btn"
@@ -127,10 +134,6 @@ export default function Topbar() {
                     title="ดาวน์โหลดทั้งหมด"
                 >
                     {state.downloadProgress ? <LoaderCircle className="ui-icon spinning" aria-hidden="true" /> : <Download className="ui-icon" aria-hidden="true" />}
-                </button>
-
-                <button className="icon-btn" onClick={()=>void handleImport()} disabled={busy} title="นำเข้ารูป" aria-label="นำเข้ารูป">
-                    {picking||state.importProgress?<LoaderCircle className="ui-icon spinning" aria-hidden="true"/>:<ImagePlus className="ui-icon" aria-hidden="true"/>}
                 </button>
                 <span className="toolbar-divider" aria-hidden="true" />
                 {menuOpen&&<div className="topbar-menu-scrim" aria-hidden="true" onClick={()=>closeMenu(true)}/>}

@@ -22,6 +22,8 @@ export interface PhotoRecord {
     baseBlob: Blob;
     width: number;
     height: number;
+    // Provenance for byte-exact, metadata-safe RAW export of normalized JPEGs.
+    sourceJpegQuality?: number;
     // Optional 1x camera dimensions preserve normalized stamp size after digital crop.
     overlayReferenceWidth?: number;
     overlayReferenceHeight?: number;
@@ -83,6 +85,10 @@ export interface Settings {
     cameraLensPreferences: CameraLensPreferences;
     cameraEngine: "webview" | "native";
     nativeCaptureMode: "instant" | "quality";
+    gestureRecognitionEnabled: boolean;
+    gestureCountdownSeconds: number;
+    gestureConfidencePercent: number;
+    gestureHoldMs: number;
     nativeLensPreferences: CameraLensPreferences;
 
     // Time
@@ -151,3 +157,4 @@ export type ModalType = 'none' | 'preview' | 'settings' | 'map' | 'trash' | 'bat
 
 // Download file type
 export type DownloadFormat = 'jpeg' | 'png';
+export type ExportMode = 'stamp' | 'raw';

@@ -41,6 +41,7 @@ export function useCamera(controller = false) {
     const { cameraOn, facingMode, torchOn, cameraStatus } = state;
     const { cameraDeviceId, cameraFacingMode, cameraLensPreferences,nativeLensPreferences } = state.settings;
     const native=nativeEnabled(state.settings);
+    const gesture=native&&state.settings.gestureRecognitionEnabled===true;
     const nativeSelected=nativeLensPreferences[cameraFacingMode]?.id;
     const nativePreferenceRef=useRef(nativeLensPreferences);nativePreferenceRef.current=nativeLensPreferences;
     const nativeWasActive=useRef(false);
@@ -105,10 +106,11 @@ export function useCamera(controller = false) {
                     ??widestInput(inputs,cameraFacingMode)??inputs.find(i=>i.facing===cameraFacingMode);
                 if(!target?.nativeId||!target.facing)throw Error('Native camera unavailable');
                 nativeWasActive.current=true;
-                const result=await cameraDeadline(nativeCamera.start({id:target.nativeId,zoom:initialZoom}),8000);
+                const result=await cameraDeadline(nativeCamera.start({id:target.nativeId,zoom:initialZoom,gesture}),8000);
                 if(request!==generation.current||!videoRef.current)return;
                 videoRef.current.dataset.nativeWidth=String(result.width);videoRef.current.dataset.nativeHeight=String(result.height);
                 videoRef.current.dataset.zoomMax=String(result.zoomMax??3);
+                videoRef.current.dataset.gestureAvailable=String(!!result.gestureAvailable);
                 videoRef.current.dataset.exposureMin=String(result.exposureMin??0);
                 videoRef.current.dataset.exposureMax=String(result.exposureMax??0);
                 videoRef.current.dataset.exposureStep=String(result.exposureStep??0);
@@ -241,7 +243,7 @@ export function useCamera(controller = false) {
                 showToast('เปิดกล้องไม่สำเร็จ: ' + err.message, 'error');
             }
         }
-    }, [cameraDeviceId, cameraFacingMode, native, nativeSelected, dispatch, showToast, requestCameraPermission, videoRef]);
+    }, [cameraDeviceId, cameraFacingMode, native, nativeSelected, gesture, dispatch, showToast, requestCameraPermission, videoRef]);
 
     // Stop camera
     const stopCamera = useCallback(() => {

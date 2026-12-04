@@ -31,6 +31,19 @@ import java.util.List;
 public class MainActivity extends BridgeActivity {
     
     private boolean shutterEnabled = false;
+    private BinaryExportTransport binaryExport;
+    private boolean keepScreenRequested = false;
+    private boolean activityResumed = false;
+    public void setCameraKeepScreenOn(boolean enabled) {
+        keepScreenRequested=enabled;
+        applyCameraScreenFlag();
+    }
+    private void applyCameraScreenFlag(){
+        boolean enabled=activityResumed&&keepScreenRequested;
+        if(enabled)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        Log.d("TimestampScreen","Keep screen on="+enabled);
+    }
     private boolean backPending = false;
     private final java.util.Set<Integer> heldShutterKeys = new java.util.HashSet<>();
     public void setShutterEnabled(boolean enabled) { shutterEnabled = enabled; }
@@ -78,6 +91,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PhotoStoragePlugin.class);
         registerPlugin(SharedImagesPlugin.class);
         super.onCreate(savedInstanceState);
+        if(getBridge()!=null&&getBridge().getWebView()!=null)binaryExport=new BinaryExportTransport(this,getBridge().getWebView());
         getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
                 if (backPending) return;
@@ -126,6 +140,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onPause() {
+        activityResumed=false;applyCameraScreenFlag();
         shutterEnabled = false;
         heldShutterKeys.clear();
         emitWebLifecycleEvent("native-app-pause");
@@ -135,6 +150,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        activityResumed=true;applyCameraScreenFlag();
         // A display-mode request, not a 120 FPS video/camera lock. WebView
         // requestAnimationFrame and CSS transitions follow display vsync.
         requestUpTo120Hz();
@@ -345,5 +361,9 @@ public class MainActivity extends BridgeActivity {
                 getBridge().getWebView().reload();
             }
         }
+    }
+    @Override public void onDestroy(){
+        if(binaryExport!=null)binaryExport.close();
+        super.onDestroy();
     }
 }

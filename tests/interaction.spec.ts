@@ -7,6 +7,8 @@ test('wheel keeps settled values on taps and micro drags; confirmation saves cur
     await page.locator('.shutter-btn').click();
     await expect(page.locator('.thumbnail')).toHaveCount(1);
     await page.locator('.thumbnail').first().click();
+    await page.locator('.preview-settings-grip').click();
+    await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','true');
     const trigger = page.locator('.preview-modal .date-time-wheel-trigger');
     await trigger.click();
     const seconds = page.getByRole('spinbutton', { name: 'วินาที', exact: true });
@@ -165,7 +167,7 @@ test('camera toolbar positions and overflow menu support touch, outside dismissa
     await expect(bottom.getByTitle('นำเข้ารูป',{exact:true})).toHaveCount(0);
     await expect(top.getByTitle('ตั้งค่า',{exact:true})).toHaveCount(0);
     await expect(top.getByTitle('ถังขยะ',{exact:true})).toHaveCount(0);
-    expect(await top.locator('.topbar-right button').evaluateAll(buttons=>buttons.map(b=>b.title))).toEqual(['ดาวน์โหลดทั้งหมด','นำเข้ารูป','เมนูเพิ่มเติม']);
+    expect(await top.locator('.topbar-right button').evaluateAll(buttons=>buttons.map(b=>b.title))).toEqual(['นำเข้ารูป','ดาวน์โหลดทั้งหมด','เมนูเพิ่มเติม']);
     expect(await bottom.locator('button').evaluateAll(buttons=>buttons.map(b=>b.title))).toEqual(['แฟลช','ถ่ายรูป','สลับกล้อง']);
     await expect(torch).toHaveAttribute('aria-pressed','false');
     await page.getByTitle('ปิดกล้อง',{exact:true}).click();

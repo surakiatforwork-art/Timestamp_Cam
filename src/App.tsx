@@ -1,6 +1,7 @@
 import './App.css';
 import { useEffect } from 'react';
 import { useLocationTracker } from './lib/liveLocation';
+import { setCameraKeepScreenOn } from './lib/deviceFeedback';
 import { handleBack, useBackHandler } from './lib/backNavigation';
 import ConfirmDialog from './components/common/ConfirmDialog';
 import { useApp } from './context/AppContext';
@@ -19,6 +20,16 @@ import SharedImageImport from './components/common/SharedImageImport';
 function App() {
     const { state, retryPhotoStorage } = useApp();
     useLocationTracker(state.settings);
+    const keepScreen=state.storageStatus==='ready'&&state.cameraOn&&(state.cameraStatus==='ready'||state.cameraStatus==='starting');
+    useEffect(()=>{
+        const update=()=>setCameraKeepScreenOn(keepScreen&&!document.hidden);
+        const pause=()=>setCameraKeepScreenOn(false);
+        update();
+        document.addEventListener('visibilitychange',update);
+        window.addEventListener('native-app-pause',pause);
+        window.addEventListener('native-app-resume',update);
+        return()=>{document.removeEventListener('visibilitychange',update);window.removeEventListener('native-app-pause',pause);window.removeEventListener('native-app-resume',update);pause();};
+    },[keepScreen]);
 
     useBackHandler(80,()=>state.storageStatus!=='ready' || !!state.downloadProgress || !!state.importProgress);
     useEffect(()=>{

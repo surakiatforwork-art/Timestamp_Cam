@@ -22,6 +22,14 @@ public class DeviceFeedbackPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setCameraKeepScreenOn(PluginCall call){
+        getActivity().runOnUiThread(()->{
+            if(getActivity() instanceof MainActivity)((MainActivity)getActivity()).setCameraKeepScreenOn(Boolean.TRUE.equals(call.getBoolean("enabled",false)));
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
     public void vibrate(PluginCall call) {
         int duration = Math.max(1, Math.min(200, call.getInt("duration", 35)));
         Vibrator vibrator;

@@ -1,8 +1,8 @@
 import { useBackHandler } from '../../lib/backNavigation';
-import { confirmAction } from '../common/ConfirmDialog';
+import { chooseDownloadMode, confirmAction } from '../common/ConfirmDialog';
 import { Check, ChevronsLeft, ChevronsRight, Layers, ListChecks, Trash2, Download, X, Ungroup, Group, CheckCheck, MoreVertical, Undo2, ChevronLeft, PencilLine } from 'lucide-react';
 import { vibrateForTick } from '../../lib/deviceFeedback';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent, type DragMoveEvent, type Modifier, type CollisionDetection } from '@dnd-kit/core';
 import { SortableContext, arrayMove, horizontalListSortingStrategy, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -100,6 +100,7 @@ export default function PhotoGallery() {
         useSensor(TouchSensor, { activationConstraint: { delay: 350, tolerance: 10 } }),
         useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
     );
+    const {photos,membership,activeMembers,blocks,ids}=useMemo(()=>{
     const byId = new Map(state.photos.map((photo) => [photo.id, photo]));
     const photos: Photo[] = [];
     for (const id of draftIds ?? []) {
@@ -111,7 +112,11 @@ export default function PhotoGallery() {
     const activeMembers = new Map<string, Photo[]>();
     for (const photo of photos) {
         const group = membership.get(photo.id);
-        if (group) activeMembers.set(group.id, [...(activeMembers.get(group.id) ?? []), photo]);
+        if(group){
+            let members=activeMembers.get(group.id);
+            if(!members){members=[];activeMembers.set(group.id,members);}
+            members.push(photo);
+        }
     }
     const blocks = photos.flatMap(photo => {
         const group = membership.get(photo.id);
@@ -120,6 +125,9 @@ export default function PhotoGallery() {
     });
     const blockId = (block: Photo[]) => block.length > 1 ? membership.get(block[0].id)!.id : block[0].id;
     const ids = blocks.map(blockId);
+    return {photos,membership,activeMembers,blocks,ids};
+    },[state.photos,draftIds,groups]);
+    const blockId = (block: Photo[]) => block.length > 1 ? membership.get(block[0].id)!.id : block[0].id;
     const activePhoto = draggingMembers.current ? photos.find(photo => photo.id === activeId) : blocks.find(block => blockId(block) === activeId)?.[0];
     const openGroup = expanded ? activeMembers.get(expanded) : undefined;
     useEffect(() => {
@@ -134,10 +142,11 @@ export default function PhotoGallery() {
         if(expanded){collapseGroup();return true;}
         return false;
     });
-    const memberIds = new Set(openGroup?.map(photo => photo.id) ?? []);
+    const memberIds = useMemo(()=>new Set(openGroup?.map(photo=>photo.id)??[]),[openGroup]);
+    const outerIds=useMemo(()=>new Set(ids),[ids]);
     const collision: CollisionDetection = args => {
         const isMember = !!expanded && memberIds.has(String(args.active.id)) && openGroup!.length > 1;
-        const allowed = isMember ? memberIds : new Set(ids);
+        const allowed = isMember ? memberIds : outerIds;
         return closestCenter({ ...args, droppableContainers: args.droppableContainers.filter(item => allowed.has(String(item.id))) });
     };
 
@@ -287,17 +296,19 @@ export default function PhotoGallery() {
         if (actionsDisabled || !selectedPhotos.length) return;
         const total = selectedPhotos.length;
         setSaving(true);
-        dispatch({ type: 'SET_DOWNLOAD_PROGRESS', payload: { current: 0, total } });
         try {
+            const mode=await chooseDownloadMode({count:total,format:'jpeg',autoTrash:state.settings.autoTrashAfterDownload});
+            if(!mode)return;
+            dispatch({ type: 'SET_DOWNLOAD_PROGRESS', payload: { current: 0, total } });
             let result: {success:boolean; confirmedIds:string[]};
             if (total === 1) {
                 const photo = selectedPhotos[0];
-                const saved = await downloadOne(photo, state.settings, 'jpeg', 0.92, photos.indexOf(photo));
+                const saved = await downloadOne(photo, state.settings, 'jpeg', 0.92, photos.indexOf(photo),mode);
                 result = {success:true,confirmedIds:saved.confirmed?[photo.id]:[]};
             } else {
                 result = await downloadAll(selectedPhotos, state.settings, 'jpeg', 0.92, (current, total) => {
                     dispatch({ type: 'SET_DOWNLOAD_PROGRESS', payload: { current, total } });
-                });
+                },mode);
             }
             const moved = await finishDownload(result,total,state.settings.autoTrashAfterDownload,trashPhotos,showToast);
             if (moved) {
@@ -474,10 +485,10 @@ export default function PhotoGallery() {
                                         leaveSelection();
                                         if (isExpanded) collapseGroup();
                                         else if (rest.length) toggleGroup(id, true);
-                                        else { collapseGroup(); openPreview(photo.id, blocks.flat().map(member => member.id)); }
+                                        else { collapseGroup(); openPreview(photo.id, blocks.flat().map(member => member.id),undefined,groups); }
                                     }
                                     else if (rest.length) toggleGroup(id);
-                                    else { collapseGroup(); openPreview(photo.id, blocks.flat().map(member => member.id)); }
+                                    else { collapseGroup(); openPreview(photo.id, blocks.flat().map(member => member.id),undefined,groups); }
                                 }}>
                                 {isExpanded ? <div className="group-members" role="group" aria-label="รูปในกลุ่ม" data-group-id={id}>
                                     <SortableContext items={block.map(member => member.id)} strategy={horizontalListSortingStrategy}>
@@ -486,7 +497,7 @@ export default function PhotoGallery() {
                                             onPreview={() => {
                                                 if (Date.now() < suppressClickUntil.current || saving) return;
                                                 if (mode === 'split') toggleSelection([member.id]);
-                                                else if (!mode) openPreview(member.id, block.map(item => item.id));
+                                                else if (!mode) openPreview(member.id, block.map(item => item.id),id,groups);
                                             }} />)}
                                     </SortableContext>
                                 </div> : undefined}

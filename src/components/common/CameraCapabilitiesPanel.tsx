@@ -5,6 +5,7 @@ import { Camera, Check, ChevronDown, ChevronRight, Gauge, Image, RefreshCw, Shie
 import { useApp } from '../../context/AppContext';
 import { equivalentFocalLength, lensLabel, refreshCapabilities, useCameraCapabilities } from '../../lib/cameraCapabilities';
 import { useBackHandler } from '../../lib/backNavigation';
+import { GESTURE_COUNTDOWN_MIN,GESTURE_COUNTDOWN_MAX,GESTURE_COUNTDOWN_STEP,normalizeGestureCountdown,GESTURE_HOLD_MIN,GESTURE_HOLD_MAX,GESTURE_HOLD_STEP,normalizeGestureHold } from '../../lib/settings';
 
 const modes = [
     {value:'instant' as const, title:'ถ่ายทันที', description:'เก็บภาพจากพรีวิว เน้นจับจังหวะและบันทึกรวดเร็ว', icon:Gauge},
@@ -46,6 +47,45 @@ export default function CameraCapabilitiesPanel(){
         {native&&<button ref={trigger} type="button" className="camera-mode-trigger" aria-haspopup="dialog" aria-expanded={picker} onClick={()=>setPicker(true)}>
             <span className="camera-setting-copy"><small>โหมดถ่ายภาพ</small><strong>{selected.title}</strong></span><ChevronRight size={18}/>
         </button>}
+        {native&&<>
+            <div className="settings-row camera-engine-toggle">
+                <label htmlFor="gesture-recognition-toggle">ถ่ายด้วยท่าทางมือ</label>
+                <button id="gesture-recognition-toggle" type="button" className={'camera-switch'+(state.settings.gestureRecognitionEnabled?' on':'')} role="switch" aria-checked={state.settings.gestureRecognitionEnabled} onClick={()=>dispatch({type:'SET_SETTINGS',payload:{gestureRecognitionEnabled:!state.settings.gestureRecognitionEnabled}})}><span/></button>
+            </div>
+            {state.settings.gestureRecognitionEnabled&&<>
+                <div className="gesture-confidence-setting">
+                    <div className="gesture-confidence-heading">
+                        <label htmlFor="gesture-confidence-slider" className="camera-setting-copy"><strong>ความมั่นใจขั้นต่ำ</strong><small>ค่าขั้นต่ำที่ AI ใช้ยืนยันท่ามือ</small></label>
+                        <strong className="gesture-confidence-value">{state.settings.gestureConfidencePercent}%</strong>
+                    </div>
+                    <input id="gesture-confidence-slider" type="range" min={20} max={90} step={1} value={state.settings.gestureConfidencePercent} aria-valuetext={state.settings.gestureConfidencePercent+'%'} onChange={e=>dispatch({type:'SET_SETTINGS',payload:{gestureConfidencePercent:Number(e.target.value)}})}/>
+                    <div className="gesture-confidence-limits"><span>20% · ไว</span><span>90% · เข้มงวด</span></div>
+                    <p className="settings-note">ค่าต่ำตรวจจับง่ายขึ้น แต่อาจลั่นชัตเตอร์ผิดพลาด</p>
+                </div>
+                <div className="gesture-confidence-setting">
+                    <div className="gesture-confidence-heading">
+                        <label htmlFor="gesture-hold-slider" className="camera-setting-copy"><strong>เวลายืนยันท่ามือ</strong><small>ระยะเวลาค้างท่าก่อนเริ่มนับถอยหลัง</small></label>
+                        <strong className="gesture-confidence-value">{state.settings.gestureHoldMs} ms</strong>
+                    </div>
+                    <input id="gesture-hold-slider" type="range" min={GESTURE_HOLD_MIN} max={GESTURE_HOLD_MAX} step={GESTURE_HOLD_STEP} value={state.settings.gestureHoldMs} aria-valuetext={state.settings.gestureHoldMs+' ms'} onChange={e=>dispatch({type:'SET_SETTINGS',payload:{gestureHoldMs:normalizeGestureHold(Number(e.target.value))}})}/>
+                    <div className="gesture-confidence-limits"><span>200 ms</span><span>1,000 ms</span></div>
+                </div>
+                <div className="gesture-delay-setting">
+                    <div className="gesture-delay-heading">
+                    <label htmlFor="gesture-countdown-slider" className="camera-setting-copy"><strong>นับถอยหลังยืนยันมือ</strong><small>เวลาเตรียมตัวก่อนถ่าย</small></label>
+                    <div className="gesture-delay-stepper">
+                        <button type="button" className="btn btn-secondary" aria-label="ลดเวลา" disabled={state.settings.gestureCountdownSeconds<=GESTURE_COUNTDOWN_MIN} onClick={()=>dispatch({type:'SET_SETTINGS',payload:{gestureCountdownSeconds:normalizeGestureCountdown(state.settings.gestureCountdownSeconds-GESTURE_COUNTDOWN_STEP)}})}>-</button>
+                        <span>{state.settings.gestureCountdownSeconds.toFixed(2)} วิ</span>
+                        <button type="button" className="btn btn-secondary" aria-label="เพิ่มเวลา" disabled={state.settings.gestureCountdownSeconds>=GESTURE_COUNTDOWN_MAX} onClick={()=>dispatch({type:'SET_SETTINGS',payload:{gestureCountdownSeconds:normalizeGestureCountdown(state.settings.gestureCountdownSeconds+GESTURE_COUNTDOWN_STEP)}})}>+</button>
+                    </div>
+                    </div>
+                    <input id="gesture-countdown-slider" type="range" min={GESTURE_COUNTDOWN_MIN} max={GESTURE_COUNTDOWN_MAX} step={GESTURE_COUNTDOWN_STEP} value={state.settings.gestureCountdownSeconds} aria-valuetext={state.settings.gestureCountdownSeconds.toFixed(2)+' วินาที'} onChange={e=>dispatch({type:'SET_SETTINGS',payload:{gestureCountdownSeconds:normalizeGestureCountdown(Number(e.target.value))}})}/>
+                    <div className="gesture-confidence-limits"><span>1.00 วิ</span><span>3.00 วิ</span></div>
+                </div>
+                <p className="settings-note">แบมือ ชูสองนิ้ว หรือชูนิ้วโป้ง ค้างไว้ {(state.settings.gestureHoldMs/1000).toFixed(2)} วินาที แล้วเริ่มนับถอยหลัง</p>
+                <p className="settings-note">ถ่ายซ้ำได้โดยกำมือค้างไว้ชั่วครู่ แล้วทำท่าถ่ายอีกครั้ง โดยไม่ต้องเอามือออกจากกล้อง</p>
+            </>}
+        </>}
         <details className="camera-info-details">
             <summary><span>ข้อมูลกล้องและเลนส์</span><span className="camera-info-count">{state.cameraDevices.length || '–'} เลนส์ <ChevronDown size={15}/></span></summary>
             <div className="camera-info-body">

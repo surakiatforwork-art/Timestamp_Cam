@@ -1,5 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
 
+async function confirmExport(page:Page,mode:'stamp'|'raw'='stamp'){
+    const dialog=page.locator('.download-mode-card');
+    await expect(dialog).toBeVisible();
+    if(mode==='raw')await dialog.locator('[data-mode="raw"]').click();
+    await dialog.locator('.btn-primary').click();
+}
+
 async function seed(page: Page, active = 4, trash = 0) {
     await page.goto('/');
     await expect(page.locator('.gallery-strip')).toBeVisible();
@@ -180,7 +187,7 @@ test('group members drag independently and selected download and trash work in b
     async function downloadAndRemove() {
         await expect(download).toBeVisible();
         const file = page.waitForEvent('download', { timeout: 5000 });
-        await download.click();
+        await download.click();await confirmExport(page);
         expect((await file).suggestedFilename()).toMatch(/\.jpg$/);
         await page.getByRole('button', { name: 'เพิ่มเติม', exact: true }).click();
         await remove.click();
@@ -262,7 +269,7 @@ test('tap opens preview; hold takes 400ms and lifted card stays in one row', asy
     await seed(page);
     await page.locator('.thumbnail').first().click();
     await expect(page.getByRole('heading', { name: 'รูปที่ 1 / 4', exact: true })).toBeVisible();
-    await page.locator('.preview-modal .modal-header button').click();
+    await page.locator('.preview-modal .modal-header .icon-btn').click();
     await expect(page.locator('.preview-modal')).toHaveCount(0);
     const card = (await page.locator('.thumbnail').first().boundingBox())!;
     const stripHeight = await page.locator('.gallery-strip').evaluate((element) => element.clientHeight);
@@ -339,12 +346,12 @@ test('preview swipes follow gallery order and stay inside a group', async ({ pag
         await page.mouse.up();
     };
     await swipe(1);
-    await expect(page.getByRole('heading',{name:'รูปที่ 2 / 5',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'กลุ่ม · 2 รูป',exact:true})).toBeVisible();
     await swipe(-1);
-    await expect(page.getByRole('heading',{name:'รูปที่ 1 / 5',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'รูปที่ 1 / 4',exact:true})).toBeVisible();
     await swipe(-1);
-    await expect(page.getByRole('heading',{name:'รูปที่ 1 / 5',exact:true})).toBeVisible();
-    await page.locator('.preview-modal .modal-header button').click();
+    await expect(page.getByRole('heading',{name:'รูปที่ 1 / 4',exact:true})).toBeVisible();
+    await page.locator('.preview-modal .modal-header .icon-btn').click();
     await main.locator('.group-thumbnail').click();
     await page.locator('.group-members[aria-label="รูปในกลุ่ม"] .thumbnail').first().click();
     await expect(page.getByRole('heading',{name:'รูปที่ 1 / 2',exact:true})).toBeVisible();
@@ -500,7 +507,7 @@ test('tapping an outside photo collapses an expanded group and opens the intende
     // Member preview remains scoped to its group and does not collapse it.
     await inline.locator('.group-members .thumbnail').first().click();
     await expect(page.getByRole('heading',{name:'รูปที่ 1 / 2',exact:true})).toBeVisible();
-    await page.locator('.preview-modal .modal-header button').click();
+    await page.locator('.preview-modal .modal-header .icon-btn').click();
     await expect(inline).toHaveCount(1);
     // Opening a different group closes the previous one.
     await groups.last().click();
@@ -509,16 +516,16 @@ test('tapping an outside photo collapses an expanded group and opens the intende
     // A standalone photo closes the open group and opens immediately.
     await main.locator('[data-card-id="photo-6"]').click();
     await expect(inline).toHaveCount(0);
-    await expect(page.getByRole('heading',{name:'รูปที่ 7 / 7',exact:true})).toBeVisible();
-    await page.locator('.preview-modal .modal-header button').click();
+    await expect(page.getByRole('heading',{name:'รูปที่ 5 / 5',exact:true})).toBeVisible();
+    await page.locator('.preview-modal .modal-header .icon-btn').click();
     await expect(inline).toHaveCount(0);
     await groups.first().click();
     await page.getByRole('button',{name:'จัดการ',exact:true}).click();
     await inline.locator('.group-members .thumbnail').first().click();
     await main.locator('[data-card-id="photo-0"]').click();
     await expect(inline).toHaveCount(0);
-    await expect(page.getByRole('heading',{name:'รูปที่ 1 / 7',exact:true})).toBeVisible();
-    await page.locator('.preview-modal .modal-header button').click();
+    await expect(page.getByRole('heading',{name:'รูปที่ 1 / 5',exact:true})).toBeVisible();
+    await page.locator('.preview-modal .modal-header .icon-btn').click();
     await expect(page.getByRole('button',{name:'ยกเลิก',exact:true})).toHaveCount(0);
 });
 
@@ -683,7 +690,7 @@ test('auto trash toggle persists; only confirmed exports move to trash including
             getFileHandle:async()=>({createWritable:async()=>({write:async()=>{if(++writes===2)throw new Error('disk full');},close:async()=>{}})})
         })});
     });
-    await page.getByTitle('ดาวน์โหลดทั้งหมด',{exact:true}).click();
+    await page.getByTitle('ดาวน์โหลดทั้งหมด',{exact:true}).click();await confirmExport(page);
     await expect(page.locator('.thumbnail')).toHaveCount(3);
     await expect(page.locator('[data-card-id="photo-0"]')).toHaveCount(0);
     await expect(page.locator('[data-card-id="photo-1"]')).toHaveCount(1);
@@ -697,7 +704,7 @@ test('browser download without disk confirmation keeps original even when auto t
     await page.reload();
     await page.locator('.thumbnail').first().click();
     const file=page.waitForEvent('download');
-    await page.locator('.preview-actions .btn-primary').click();
+    await page.locator('.preview-actions .btn-primary').click();await confirmExport(page);
     await file;
     await expect(page.locator('.preview-modal')).toBeVisible();
     await expect(page.locator('.thumbnail')).toHaveCount(2);
@@ -710,11 +717,15 @@ test('back closes picker then preview and group selection in order',async({page}
     const back=()=>page.evaluate(()=>window.dispatchEvent(new Event('native-app-back')));
     await page.locator('.group-thumbnail').click();
     await page.locator('.group-members .thumbnail').first().click();
+    await page.locator('.preview-settings-grip').click();
+    await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','true');
     await page.locator('.preview-modal .date-time-wheel-trigger').click();
     await expect(page.getByRole('dialog',{name:'ตั้งวันที่และเวลา'})).toBeVisible();
     await back();
     await expect(page.locator('.datetime-picker-backdrop')).toHaveCount(0);
     await expect(page.locator('.preview-modal')).toBeVisible();
+    await back();
+    await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','false');
     await back();
     await expect(page.locator('.preview-modal')).toHaveCount(0);
     await expect(page.locator('.inline-group')).toHaveCount(1);
@@ -761,7 +772,11 @@ test('back protects unsaved remark and returns from batch confirmation without s
     await seed(page,3);
     const back=()=>page.evaluate(()=>window.dispatchEvent(new Event('native-app-back')));
     await page.locator('.thumbnail').first().click();
+    await page.locator('.preview-settings-grip').click();
+    await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','true');
     await page.locator('.remark-editor textarea').fill('unsaved');
+    await back();
+    await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','false');
     await back();
     const dialog=page.getByRole('alertdialog');
     await expect(dialog).toBeVisible();
@@ -983,7 +998,7 @@ test('confirmed preview save flies down before replacement and protects against 
     await page.locator('[data-card-id="photo-1"]').click();
     await expect(page.locator('.active-preview-canvas')).toBeVisible();
     const button=page.locator('.preview-actions .btn-primary'),flight=page.locator('.preview-download-flight');
-    await button.click();
+    await button.click();await confirmExport(page);
     await expect(flight).toBeVisible();
     await expect(page.locator('.preview-canvas-container')).toHaveAttribute('data-download-flight','active');
     await expect(page.getByRole('heading',{name:'รูปที่ 2 / 3',exact:true})).toBeVisible();
@@ -1004,11 +1019,11 @@ test('confirmed preview save flies down before replacement and protects against 
     await expect(page.locator('.preview-canvas-container')).not.toHaveAttribute('data-download-flight','active');
     await expect(page.locator('.active-preview-canvas')).toBeVisible();
     // Next fallback, then last photo closes only after the flight.
-    await button.click();await expect(flight).toBeVisible();
+    await button.click();await confirmExport(page);await expect(flight).toBeVisible();
     await expect(page.locator('.thumbnail')).toHaveCount(2);
     await expect(page.getByRole('heading',{name:'รูปที่ 1 / 1',exact:true})).toBeVisible();
     await expect(button).toBeEnabled();
-    await button.click();await expect(flight).toBeVisible();
+    await button.click();await confirmExport(page);await expect(flight).toBeVisible();
     await expect(page.locator('.preview-modal')).toBeVisible();
     await expect(page.locator('.preview-modal')).toHaveCount(0);
     await expect(page.locator('.thumbnail')).toHaveCount(0);
@@ -1019,7 +1034,7 @@ test('confirmed preview save without auto trash returns to same image',async({pa
     await page.locator('.thumbnail').first().click();
     await expect(page.locator('.active-preview-canvas')).toBeVisible();
     const button=page.locator('.preview-actions .btn-primary');
-    await button.click();await expect(page.locator('.preview-download-flight')).toBeVisible();
+    await button.click();await confirmExport(page);await expect(page.locator('.preview-download-flight')).toBeVisible();
     await expect(button).toBeEnabled();
     await expect(page.locator('.thumbnail')).toHaveCount(2);
     await expect(page.getByRole('heading',{name:'รูปที่ 1 / 2',exact:true})).toBeVisible();
@@ -1030,7 +1045,7 @@ test('failed preview save never flies or removes the photo',async({page})=>{
     await page.evaluate(()=>{const s=JSON.parse(localStorage.getItem('timestamp-settings')??'{}');localStorage.setItem('timestamp-settings',JSON.stringify({...s,autoTrashAfterDownload:true}));});
     await page.reload();await page.locator('.thumbnail').first().click();
     const button=page.locator('.preview-actions .btn-primary');
-    await button.click();await expect(page.getByText('ดาวน์โหลดไม่สำเร็จ',{exact:true})).toBeVisible();
+    await button.click();await confirmExport(page);await expect(page.getByText('ดาวน์โหลดไม่สำเร็จ',{exact:true})).toBeVisible();
     await expect(button).toBeEnabled();
     await expect(page.locator('.preview-download-flight')).toHaveCount(0);
     await expect(page.locator('.thumbnail')).toHaveCount(2);
@@ -1040,8 +1055,183 @@ test('reduced motion confirmed preview save skips flight but still replaces phot
     await mockConfirmedPreviewSave(page);await seed(page,2);
     await page.evaluate(()=>{const s=JSON.parse(localStorage.getItem('timestamp-settings')??'{}');localStorage.setItem('timestamp-settings',JSON.stringify({...s,autoTrashAfterDownload:true}));});
     await page.reload();await page.locator('.thumbnail').first().click();
-    await page.locator('.preview-actions .btn-primary').click();
+    await page.locator('.preview-actions .btn-primary').click();await confirmExport(page);
     await expect(page.locator('.thumbnail')).toHaveCount(1);
     await expect(page.locator('.preview-download-flight')).toHaveCount(0);
     await expect(page.locator('.preview-actions .btn-primary')).toBeEnabled();
+});
+
+test('group preview traverses outer blocks and expands/collapses by tap and vertical gesture',async({page})=>{
+    await seed(page,7);
+    await page.evaluate(()=>localStorage.setItem('timestamp-photo-groups',JSON.stringify([['photo-1','photo-2','photo-3'],['photo-5','photo-6']])));
+    await page.reload();
+    await page.locator('[data-card-id="photo-0"]').click();
+    const viewport=page.locator('.preview-canvas-container');
+    const active=viewport.locator('.preview-slide[data-relative="0"]');
+    const heading=page.locator('#preview-sheet-title');
+    const previous=page.locator('.preview-step').first(),next=page.locator('.preview-step').last();
+    const expand=page.locator('.preview-group-summary button');
+    const collapse=page.locator('.preview-group-collapse');
+    const swipe=async(dx:number,dy:number)=>{
+        await page.locator('.preview-sheet').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{}))));
+        const b=(await viewport.boundingBox())!;
+        const x=b.x+b.width/2-dx/2,y=b.y+b.height/2-dy/2;
+        await page.mouse.move(x,y);await page.mouse.down();
+        await page.mouse.move(x+dx,y+dy,{steps:15});await page.mouse.up();
+    };
+    await next.click();
+    await expect(expand).toBeVisible();
+    await expect(active.locator('.preview-stack-rear')).toHaveCount(2);
+    await expect(page.locator('.preview-actions')).toHaveCount(0);
+    await next.click();
+    await expect(heading).toContainText('3 / 4');
+    await previous.click();
+    await expect(expand).toBeVisible();
+    await swipe(0,-20);
+    await expect(expand).toBeVisible();
+    await swipe(0,-110);
+    await expect(collapse).toBeVisible();
+    await expect(heading).toContainText('1 / 3');
+    await next.click();
+    await expect(heading).toContainText('2 / 3');
+    await next.click();
+    await expect(heading).toContainText('3 / 3');
+    await expect(next).toBeDisabled();
+    await swipe(0,110);
+    await expect(expand).toBeVisible();
+    await viewport.click();
+    await expect(collapse).toBeVisible();
+    await collapse.click();
+    await expect(expand).toBeVisible();
+    await expand.click();
+    await expect(collapse).toBeVisible();
+    await collapse.click();
+    await expect(expand).toBeVisible();
+    await next.click();
+    await expect(heading).toContainText('3 / 4');
+    await next.click();
+    await expect(active.locator('.preview-stack-rear')).toHaveCount(1);
+    await expect(expand).toBeVisible();
+});
+
+test('preview removal stops at group boundary in both directions and after final group member',async({page})=>{
+    await seed(page,7);
+    await page.evaluate(()=>localStorage.setItem('timestamp-photo-groups',JSON.stringify([['photo-1','photo-2'],['photo-4','photo-5']])));
+    await page.reload();
+    const modal=page.locator('.preview-modal');
+    const remove=async()=>{
+        await modal.locator('.preview-actions .btn-danger').click();
+        await page.getByRole('alertdialog').locator('.btn-danger').click();
+    };
+    await page.locator('[data-card-id="photo-3"]').click();
+    await remove();
+    await expect(modal).toHaveCount(0);
+    await expect(page.locator('[data-card-id="photo-6"]')).toHaveCount(1);
+    await page.locator('[data-card-id="photo-0"]').click();
+    await remove();
+    await expect(modal).toHaveCount(0);
+    await page.locator('.group-thumbnail').first().click();
+    await page.locator('.group-members .thumbnail').first().click();
+    await remove();
+    await expect(page.locator('#preview-sheet-title')).toContainText('1 / 1');
+    await expect(modal.locator('.preview-group-collapse')).toBeVisible();
+    await remove();
+    await expect(modal).toHaveCount(0);
+    await expect(page.locator('.group-thumbnail')).toHaveCount(1);
+    await expect(page.locator('[data-card-id="photo-6"]')).toHaveCount(1);
+});
+
+test('removing an outside photo must stop before a lone surviving member of a group',async({page})=>{
+    await seed(page,5);
+    // The missing member represents a photo already moved to trash. The gallery
+    // renders the survivor as an ordinary card, but its group identity persists.
+    await page.evaluate(()=>localStorage.setItem('timestamp-photo-groups',JSON.stringify([['photo-1','removed-member']])));
+    await page.reload();
+    const modal=page.locator('.preview-modal');
+    await page.locator('[data-card-id="photo-0"]').click();
+    await modal.locator('.preview-actions .btn-danger').click();
+    await page.getByRole('alertdialog').locator('.btn-danger').click();
+    await expect(modal).toHaveCount(0);
+    await expect(page.locator('[data-card-id="photo-1"]')).toHaveCount(1);
+    await page.locator('[data-card-id="photo-1"]').click();
+    await modal.locator('.preview-actions .btn-danger').click();
+    await page.getByRole('alertdialog').locator('.btn-danger').click();
+    await expect(modal).toHaveCount(0);
+    await expect(page.locator('[data-card-id="photo-2"]')).toHaveCount(1);
+});
+test('outside removal stops before a group even after browsing into and out of expanded mode',async({page})=>{
+    await seed(page,6);
+    await page.evaluate(()=>localStorage.setItem('timestamp-photo-groups',JSON.stringify([['photo-1','photo-2','photo-3']])));
+    await page.reload();
+    const modal=page.locator('.preview-modal');
+    await page.locator('[data-card-id="photo-0"]').click();
+    await modal.locator('.preview-step').last().click();
+    await modal.locator('.preview-group-summary button').click();
+    await modal.locator('.preview-group-collapse').click();
+    await modal.locator('.preview-step').first().click();
+    await modal.locator('.preview-actions .btn-danger').click();
+    await page.getByRole('alertdialog').locator('.btn-danger').click();
+    await expect(modal).toHaveCount(0);
+    await expect(page.locator('.group-thumbnail')).toHaveCount(1);
+});
+
+test('image-first drawer follows drag and keeps photo actions anchored',async({page})=>{
+    await seed(page,4);
+    await page.locator('[data-card-id="photo-0"]').click();
+    const sheet=page.locator('.preview-sheet'), frame=page.locator('.preview-canvas-container');
+    const handle=page.locator('.preview-settings-grip'), drawer=page.locator('.preview-settings-drawer'), actions=page.locator('.preview-actions');
+    await expect(handle).toHaveAttribute('aria-expanded','false');
+    await sheet.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{}))));
+    const full=(await frame.boundingBox())!, footer=(await actions.boundingBox())!;
+    expect(full.height).toBeGreaterThan((await sheet.boundingBox())!.height*.6);
+    expect(await drawer.evaluate(el=>(el as HTMLElement).inert)).toBe(true);
+    const drag=async(dy:number)=>{
+        const b=(await handle.boundingBox())!, x=b.x+b.width/2,y=b.y+b.height/2;
+        await page.mouse.move(x,y);await page.mouse.down();
+        await page.mouse.move(x,y+dy,{steps:8});
+    };
+    await drag(-100);
+    const middle=(await frame.boundingBox())!;
+    expect(middle.height).toBeLessThan(full.height-60);
+    expect((await actions.boundingBox())!.y).toBeCloseTo(footer.y,0);
+    await page.mouse.up();
+    await expect(handle).toHaveAttribute('aria-expanded','true');
+    const small=(await frame.boundingBox())!;
+    expect(small.height).toBeLessThan(full.height-150);
+    expect((await actions.boundingBox())!.y).toBeCloseTo(footer.y,0);
+    expect(await drawer.evaluate(el=>(el as HTMLElement).inert)).toBe(false);
+    await page.locator('.preview-step').last().click();
+    await expect(page.locator('#preview-sheet-title')).toContainText('2 / 4');
+    await expect(handle).toHaveAttribute('aria-expanded','true');
+    await drag(100);await page.mouse.up();
+    await expect(handle).toHaveAttribute('aria-expanded','false');
+    expect((await frame.boundingBox())!.height).toBeCloseTo(full.height,0);
+    expect((await actions.boundingBox())!.y).toBeCloseTo(footer.y,0);
+    await handle.click();
+    await expect(handle).toHaveAttribute('aria-expanded','true');
+    await handle.click();
+    await expect(handle).toHaveAttribute('aria-expanded','false');
+});
+test('group collapse keeps the viewed member as preview cover and settings stay tucked',async({page})=>{
+    await seed(page,5);
+    await page.evaluate(()=>localStorage.setItem('timestamp-photo-groups',JSON.stringify([['photo-1','photo-2','photo-3']])));
+    await page.reload();
+    await page.locator('[data-card-id="photo-0"]').click();
+    await page.locator('.preview-step').last().click();
+    await page.locator('.preview-group-summary button').click();
+    await expect(page.locator('#preview-sheet-title')).toContainText('1 / 3');
+    await page.locator('.preview-step').last().click();
+    await expect(page.locator('#preview-sheet-title')).toContainText('2 / 3');
+    const active=page.locator('.preview-slide[data-relative="0"] canvas');
+    await expect(active).toBeVisible();
+    await active.evaluate(el=>el.setAttribute('data-cover-test','same'));
+    await page.locator('.preview-settings-grip').click();
+    await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','true');
+    await page.locator('.preview-group-collapse').click();
+    await expect(page.locator('.preview-group-summary')).toBeVisible();
+    await expect(active).toHaveAttribute('data-cover-test','same');
+    await page.locator('.preview-group-summary button').click();
+    await expect(page.locator('#preview-sheet-title')).toContainText('2 / 3');
+    await expect(active).toHaveAttribute('data-cover-test','same');
+    await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','false');
 });

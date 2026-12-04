@@ -1,10 +1,13 @@
-import { Sun } from 'lucide-react';
+import { Sun, Hand } from 'lucide-react';
+import { useConfirmOpen } from '../common/ConfirmDialog';
 import { useEffect, useRef, useLayoutEffect, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useApp } from '../../context/AppContext';
+import { normalizeGestureCountdown,normalizeGestureHold } from '../../lib/settings';
 import { useCamera } from '../../hooks/useCamera';
 import { calculateCoverCrop,getLiveOutputGeometry } from '../../lib/canvas';
-import {nativeCamera,nativeEnabled} from '../../lib/nativeCamera';
+import {nativeCamera,nativeEnabled,type GestureStatus,type HandBounds} from '../../lib/nativeCamera';
 import LiveOverlay from './LiveOverlay';
+import GestureRing from './GestureRing';
 import CameraLensPicker from './CameraLensPicker';
 
 export default function Stage() {
@@ -99,6 +102,108 @@ export default function Stage() {
         return()=>{disposed=true;clearTimeout(timer);cancelAnimationFrame(frame);anim?.cancel();if(videoFrame!==undefined)video?.cancelVideoFrameCallback?.(videoFrame);};
     },[transition,cameraStatus,cameraOn,state.activeModal,native,videoRef]);
     const nativeLayoutActive=native&&showVideo&&state.activeModal==='none'&&!state.importProgress&&!state.downloadProgress;
+    const confirmOpen=useConfirmOpen();
+    const [handStatus,setHandStatus]=useState<GestureStatus|null>(null);
+    const [handFrameTimeout,setHandFrameTimeout]=useState(false);
+    const [gestureCaptureBusy,setGestureCaptureBusy]=useState(false);
+    const [gestureMenu,setGestureMenu]=useState(false);
+    const [handCountdown,setHandCountdown]=useState<{id:number;ms:number;bounds:HandBounds;handId?:number;gesture:string;startedAt:number}|null>(null);
+    const countdownRef=useRef<{id:number;ms:number;bounds:HandBounds;handId?:number;gesture:string;startedAt:number}|null>(null);
+    const countdownTimer=useRef<ReturnType<typeof setTimeout>>();
+    const countdownSequence=useRef(0);
+    const gestureShotPending=useRef(false);
+    const captureInProgress=useRef(false);
+    const lastHandFrame=useRef(0);
+    const [handGeometry,setHandGeometry]=useState({x:0,y:0,w:0,h:0});
+    const cancelCountdown=(finish=true)=>{
+        const pending=countdownRef.current;
+        clearTimeout(countdownTimer.current);countdownRef.current=null;setHandCountdown(null);
+        if(pending&&finish)void nativeCamera.finishGestureCycle().catch(()=>{});
+    };
+    useEffect(()=>{
+        const begin=()=>{captureInProgress.current=true;cancelCountdown();setGestureCaptureBusy(true);};
+        const end=()=>{
+            captureInProgress.current=false;setGestureCaptureBusy(false);
+            if(gestureShotPending.current){gestureShotPending.current=false;void nativeCamera.finishGestureCycle().catch(()=>{});}
+        };
+        const menu=()=>setGestureMenu(!!document.querySelector('.camera-lens-dropdown,.topbar-more-panel'));
+        const observer=new MutationObserver(menu);
+        observer.observe(document.body,{childList:true,subtree:true});
+        window.addEventListener('timestamp-capture-start',begin);window.addEventListener('timestamp-capture-saved',end);window.addEventListener('timestamp-capture-failed',end);
+        return()=>{observer.disconnect();clearTimeout(countdownTimer.current);window.removeEventListener('timestamp-capture-start',begin);window.removeEventListener('timestamp-capture-saved',end);window.removeEventListener('timestamp-capture-failed',end);};
+    },[]);
+    const handActive=nativeLayoutActive&&settings.gestureRecognitionEnabled&&!confirmOpen&&!gestureCaptureBusy&&!transition&&!gestureMenu;
+    const handActiveRef=useRef(handActive);handActiveRef.current=handActive;
+    const confidenceRef=useRef(settings.gestureConfidencePercent);confidenceRef.current=settings.gestureConfidencePercent;
+    const delayRef=useRef(settings.gestureCountdownSeconds);delayRef.current=settings.gestureCountdownSeconds;
+    const fireGestureShutter=(id:number)=>{
+        if(countdownRef.current?.id!==id)return;
+        if(!handActiveRef.current||document.hidden||document.querySelector('.camera-lens-dropdown,.topbar-more-panel,.confirm-backdrop')){cancelCountdown();return;}
+        cancelCountdown(false);
+        gestureShotPending.current=true;
+        window.dispatchEvent(new Event('timestamp-gesture-shutter'));
+        // capture-start is synchronous in the shared capture path. If the
+        // shutter guard rejected the request, explicitly finish the cycle.
+        if(!captureInProgress.current&&gestureShotPending.current){
+            gestureShotPending.current=false;void nativeCamera.finishGestureCycle().catch(()=>{});
+        }
+    };
+    useEffect(()=>{
+        setHandStatus(null);setHandFrameTimeout(false);cancelCountdown();
+        if(!native||!settings.gestureRecognitionEnabled||!showVideo)return;
+        if(videoRef.current?.dataset.gestureAvailable!=='true'){
+            setHandStatus({state:'error',gesture:'None',score:0,elapsedMs:0});return;
+        }
+        let disposed=false;
+        const subscription=nativeCamera.addListener('gestureStatus',status=>{
+            if(disposed||!handActiveRef.current||document.hidden||captureInProgress.current)return;
+            lastHandFrame.current=performance.now();setHandFrameTimeout(false);setHandStatus(status);
+            if(status.state==='error'){cancelCountdown();return;}
+            if(countdownRef.current){
+                if(status.bounds&&status.handId===countdownRef.current.handId)countdownRef.current.bounds=status.bounds;
+                return;
+            }
+            if(status.state!=='confirmed'||!status.bounds||status.score+1e-6<confidenceRef.current/100)return;
+            const next={id:++countdownSequence.current,ms:Math.round(normalizeGestureCountdown(delayRef.current)*1000),bounds:status.bounds,handId:status.handId,gesture:status.gesture,startedAt:performance.now()};
+            countdownRef.current=next;setHandCountdown(next);
+            // The rendered arc completes the second ring before firing.
+            // A bounded fallback covers browsers that suppress animation events.
+            countdownTimer.current=setTimeout(()=>{if(!disposed)fireGestureShutter(next.id);},next.ms+400);
+        });
+        return()=>{disposed=true;clearTimeout(countdownTimer.current);countdownRef.current=null;void subscription.then(h=>h.remove()).catch(()=>{});};
+    },[native,settings.gestureRecognitionEnabled,showVideo,activeCameraId,videoRef]);
+    useEffect(()=>{
+        if(!handActive){cancelCountdown();setHandStatus(null);}
+        if(!native||!settings.gestureRecognitionEnabled||!showVideo||videoRef.current?.dataset.gestureAvailable!=='true')return;
+        let disposed=false;
+        const update=()=>{
+            lastHandFrame.current=performance.now();setHandFrameTimeout(false);
+            const active=handActive&&!document.hidden;
+            if(!active){cancelCountdown();setHandStatus(null);}
+            void nativeCamera.setGestureActive({active,confidencePercent:settings.gestureConfidencePercent,holdMs:normalizeGestureHold(settings.gestureHoldMs)}).then(result=>{
+                if(!disposed&&active&&result?.active===false)setHandStatus({state:'error',gesture:'None',score:0,elapsedMs:0});
+            }).catch(()=>{if(!disposed&&active)setHandStatus({state:'error',gesture:'None',score:0,elapsedMs:0});});
+        };
+        const watchdog=setInterval(()=>{if(handActive&&!document.hidden&&performance.now()-lastHandFrame.current>6000){setHandFrameTimeout(true);cancelCountdown();}},1000);
+        update();document.addEventListener('visibilitychange',update);
+        return()=>{disposed=true;clearInterval(watchdog);document.removeEventListener('visibilitychange',update);void nativeCamera.setGestureActive({active:false}).catch(()=>{});};
+    },[native,settings.gestureRecognitionEnabled,settings.gestureConfidencePercent,settings.gestureHoldMs,showVideo,handActive,activeCameraId,videoRef]);
+    useLayoutEffect(()=>{
+        const frame=viewfinderRef.current;if(!frame)return;
+        const update=()=>setHandGeometry(getLiveOutputGeometry(frame.clientWidth,frame.clientHeight,settings).source);
+        update();const observer=new ResizeObserver(update);observer.observe(frame);
+        return()=>observer.disconnect();
+    },[settings.outputMode,settings.presetSize,settings.fitMode]);
+    const bounds=handCountdown?.bounds??handStatus?.bounds;
+    const handCircle=handActive&&bounds&&handGeometry.w>0&&handGeometry.h>0&&bounds.width>0&&bounds.height>0?(()=>{
+        const scale=Math.max(handGeometry.w/bounds.width,handGeometry.h/bounds.height);
+        const imageW=bounds.width*scale,imageH=bounds.height*scale;
+        const cx=(bounds.left+bounds.right)/2,cy=(bounds.top+bounds.bottom)/2;
+        const x=handGeometry.x+(handGeometry.w-imageW)/2+(facingMode==='user'?1-cx:cx)*imageW;
+        const y=handGeometry.y+(handGeometry.h-imageH)/2+cy*imageH;
+        const diameter=Math.max(38,Math.hypot((bounds.right-bounds.left)*imageW,(bounds.bottom-bounds.top)*imageH)*1.12);
+        return {x,y,diameter};
+    })():null;
     useEffect(()=>{
         const video=videoRef.current;
         if(native||!video||!showVideo)return;
@@ -371,6 +476,10 @@ export default function Stage() {
                         </div>
                     )}
 
+                    {handCircle&&<div className="gesture-hand-ring" data-phase={handCountdown?'countdown':'confirm'} style={{transform:`translate3d(${handCircle.x-handCircle.diameter/2}px,${handCircle.y-handCircle.diameter/2}px,0)`,width:handCircle.diameter,height:handCircle.diameter}} aria-hidden="true">
+                        <GestureRing progress={handStatus?.progress??0} confirming={handStatus?.state==='confirming'||(handStatus?.progress??0)>0} gesture={(handStatus?.handId??'')+':'+(handStatus?.gesture??'')} diameter={handCircle.diameter} holdMs={normalizeGestureHold(settings.gestureHoldMs)} countdown={handCountdown} onComplete={fireGestureShutter}/>
+                    </div>}
+                    {handActive&&(handStatus?.state==='error'||handFrameTimeout)&&<div className="gesture-recognition-indicator" role="status"><Hand size={16}/><span>{handStatus?.state==='error'?'เปิด AI ไม่สำเร็จ':'ไม่ได้รับผลจาก AI'}</span></div>}
                     <div ref={flashRef} className="camera-flash" aria-hidden="true" />
                     <div ref={captureProgressRef} className="capture-progress" data-phase="idle" aria-hidden="true" role="progressbar" aria-label="กำลังบันทึกภาพ">
                         <svg viewBox="0 0 48 48" aria-hidden="true">

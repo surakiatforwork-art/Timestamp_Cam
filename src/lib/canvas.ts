@@ -1,7 +1,9 @@
 import { encodeCaptureJpeg } from './captureEncoder';
 import { getOriginalBlob } from './db';
+import { canReuseRawJpeg } from './rawExport';
+import { encodeExportOffscreen } from './exportEncoder';
 import { log } from './logger';
-import type { LocationDetails, OverlayFontFamily, OverlayFrame, OverlayTextAlignment, Photo, Settings, TimestampFormat } from '../types';
+import type { ExportMode, LocationDetails, OverlayFontFamily, OverlayFrame, OverlayTextAlignment, Photo, Settings, TimestampFormat } from '../types';
 import { formatDMS, formatTimestamp } from './format';
 import { loadDeviceFont, loadedDeviceFont } from './deviceFonts';
 
@@ -43,7 +45,9 @@ export async function ensureOverlayFontReady(
     if (!bundledFontFamily) return;
 
     try {
-        await document.fonts.load(`${fontWeight} ${Math.max(1, Math.round(fontSize))}px "${bundledFontFamily}"`);
+        const font=String(fontWeight)+' '+Math.max(1,Math.round(fontSize))+'px "'+bundledFontFamily+'"';
+        if(document.fonts.status==='loaded'&&document.fonts.check(font))return;
+        await document.fonts.load(font);
         await document.fonts.ready;
     } catch {
         // Canvas will fall back to the remaining font stack if the bundled font cannot load.
@@ -120,7 +124,8 @@ export function buildOverlayGroups(
     return { timeLines, locationLines };
 }
 
-function wrapOverlayText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+type OverlayContext=CanvasRenderingContext2D|OffscreenCanvasRenderingContext2D;
+function wrapOverlayText(ctx: OverlayContext, text: string, maxWidth: number): string[] {
     if (ctx.measureText(text).width <= maxWidth) return [text];
 
     const tokens = text.includes(' ') ? text.split(/\s+/) : Array.from(text);
@@ -141,7 +146,7 @@ function wrapOverlayText(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
 
 // Render overlay text into a normalized frame. Long text wraps and continues below the frame.
 export function renderOverlayInFrame(
-    ctx: CanvasRenderingContext2D,
+    ctx: OverlayContext,
     canvasW: number,
     canvasH: number,
     lines: string[],
@@ -252,7 +257,7 @@ export function overlayFontSize(outputW:number,outputH:number,settings:Settings,
 }
 
 // One text renderer for both exported images and the transparent camera layers.
-export function drawOverlayLayer(ctx:CanvasRenderingContext2D,canvasW:number,canvasH:number,
+export function drawOverlayLayer(ctx:OverlayContext,canvasW:number,canvasH:number,
     outputW:number,outputH:number,scale:number,settings:Settings,lines:string[],layer:'time'|'location') {
     if(!lines.length)return;
     renderOverlayInFrame(ctx,canvasW,canvasH,lines,
@@ -288,10 +293,29 @@ export async function renderPhotoToCanvas(
     settings: Settings,
     maxPreviewSize?: number,
     beforePreviewDraw?:()=>Promise<void>,
-    onTiming?:(timing:{read:number;decode:number;draw:number})=>void
+    onTiming?:(timing:{read:number;decode:number;draw:number})=>void,
+    mode:ExportMode='stamp'
 ): Promise<HTMLCanvasElement> {
+    return renderPhotoSurface(photo,settings,maxPreviewSize,beforePreviewDraw,onTiming,mode,false) as Promise<HTMLCanvasElement>;
+}
+
+async function renderPhotoSurface(
+    photo: Photo,
+    settings: Settings,
+    maxPreviewSize: number|undefined,
+    beforePreviewDraw: (()=>Promise<void>)|undefined,
+    onTiming: ((timing:{read:number;decode:number;draw:number})=>void)|undefined,
+    mode: ExportMode,
+    offscreen: boolean
+): Promise<HTMLCanvasElement|OffscreenCanvas> {
     // Create image from blob
     const started=performance.now();
+    const ow=settings.outputMode==='original'?photo.width:settings.presetSize.w;
+    const oh=settings.outputMode==='original'?photo.height:settings.presetSize.h;
+    const previewScale=maxPreviewSize?Math.min(1,maxPreviewSize/Math.max(ow,oh)):1;
+    const reference=settings.outputMode==='original'&&Number.isFinite(photo.overlayReferenceWidth)&&Number.isFinite(photo.overlayReferenceHeight)&&photo.overlayReferenceWidth!>=ow&&photo.overlayReferenceHeight!>=oh;
+    const rw=reference?photo.overlayReferenceWidth!:ow,rh=reference?photo.overlayReferenceHeight!:oh;
+    const fontReady=mode==='stamp'?ensureOverlayFontReady(overlayFontSize(rw,rh,settings,previewScale*Math.min(ow/rw,oh/rh)),settings.overlayFontFamily,settings.overlayFontWeight):Promise.resolve();
     const original=await getOriginalBlob(photo);
     const readAt=performance.now();
     const longest=Math.max(photo.width,photo.height);
@@ -322,14 +346,18 @@ export async function renderPhotoToCanvas(
     const canvasW = Math.round(outputW * scale);
     const canvasH = Math.round(outputH * scale);
 
-    const canvas = document.createElement('canvas');
-    canvas.width = canvasW;
-    canvas.height = canvasH;
-    const ctx = canvas.getContext('2d',{alpha:false})!;
+    // The DOM canvas async encoder can wait several seconds for idle tasks
+    // in Android WebView. OffscreenCanvas uses a separate encoding path,
+    // preserving the exact renderer, fonts, geometry and output quality.
+    const canvas=offscreen?new OffscreenCanvas(canvasW,canvasH):document.createElement('canvas');
+    if(!offscreen){canvas.width=canvasW;canvas.height=canvasH;}
+    const ctx=canvas.getContext('2d',{alpha:false}) as OverlayContext|null;
+    if(!ctx){img.close();throw Error('Export canvas unavailable');}
 
-    // Fill black background
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, canvasW, canvasH);
+    // Opaque JPEGs covering the output need no extra background paint.
+    if(original.type!=='image/jpeg'||(settings.outputMode==='preset'&&settings.fitMode==='contain')){
+        ctx.fillStyle='#000000';ctx.fillRect(0,0,canvasW,canvasH);
+    }
 
     // Draw image
     if (settings.outputMode === 'original') {
@@ -379,20 +407,21 @@ export async function renderPhotoToCanvas(
 
     img.close();
 
-    const overlay=getPhotoOverlay(photo,settings);
-    // Original captures keep their true cropped pixel size, but stamps retain the
-    // same relative sizing/padding as the 1x live preview. Older/imported images
-    // and preset output retain the existing rendering behavior.
-    const useReference=settings.outputMode==='original'
-        && Number.isFinite(photo.overlayReferenceWidth) && Number.isFinite(photo.overlayReferenceHeight)
-        && photo.overlayReferenceWidth!>=outputW && photo.overlayReferenceHeight!>=outputH;
-    const refW=useReference?photo.overlayReferenceWidth!:outputW;
-    const refH=useReference?photo.overlayReferenceHeight!:outputH;
-    const overlayScale=scale*Math.min(outputW/refW,outputH/refH);
-    await ensureOverlayFontReady(overlayFontSize(refW,refH,settings,overlayScale),settings.overlayFontFamily,settings.overlayFontWeight);
-    drawOverlayLayer(ctx,canvasW,canvasH,refW,refH,overlayScale,settings,overlay.timeLines,'time');
-    drawOverlayLayer(ctx,canvasW,canvasH,refW,refH,overlayScale,settings,overlay.locationLines,'location');
-
+    if(mode==='stamp'){
+        const overlay=getPhotoOverlay(photo,settings);
+        // Original captures keep their true cropped pixel size, but stamps retain the
+        // same relative sizing/padding as the 1x live preview. Older/imported images
+        // and preset output retain the existing rendering behavior.
+        const useReference=settings.outputMode==='original'
+            && Number.isFinite(photo.overlayReferenceWidth) && Number.isFinite(photo.overlayReferenceHeight)
+            && photo.overlayReferenceWidth!>=outputW && photo.overlayReferenceHeight!>=outputH;
+        const refW=useReference?photo.overlayReferenceWidth!:outputW;
+        const refH=useReference?photo.overlayReferenceHeight!:outputH;
+        const overlayScale=scale*Math.min(outputW/refW,outputH/refH);
+        await fontReady;
+        drawOverlayLayer(ctx,canvasW,canvasH,refW,refH,overlayScale,settings,overlay.timeLines,'time');
+        drawOverlayLayer(ctx,canvasW,canvasH,refW,refH,overlayScale,settings,overlay.locationLines,'location');
+    }
     onTiming?.({read:readAt-started,decode:decodedAt-readAt,draw:performance.now()-decodedAt});
     return canvas;
 }
@@ -402,24 +431,54 @@ export async function renderPhotoToBlob(
     photo: Photo,
     settings: Settings,
     format: 'jpeg' | 'png',
-    quality: number
+    quality: number,
+    mode:ExportMode='stamp'
 ): Promise<Blob> {
+    if(mode==='raw'&&format==='jpeg'&&Math.abs(quality-.92)<1e-6){
+        const start=performance.now();
+        const original=await getOriginalBlob(photo);
+        if(await canReuseRawJpeg(original,photo,settings,format,quality)){
+            log('Export RAW direct '+photo.width+'x'+photo.height+': '+Math.round(performance.now()-start)+'ms');
+            return original;
+        }
+    }
     let timing={read:0,decode:0,draw:0};
-    const canvas = await renderPhotoToCanvas(photo, settings,undefined,undefined,t=>{timing=t;});
+    const mime=format==='jpeg'?'image/jpeg':'image/png';
+    const options={type:mime,quality:format==='jpeg'?quality:undefined};
+    const record=(w:number,h:number,encodeAt:number,engine:string)=>{
+        log('Export render '+w+'x'+h+' '+format+': read '+Math.round(timing.read)+'ms, decode '+Math.round(timing.decode)+'ms, draw '+Math.round(timing.draw)+'ms, encode '+Math.round(performance.now()-encodeAt)+'ms ('+engine+')');
+    };
+    if(typeof OffscreenCanvas!=='undefined'&&typeof OffscreenCanvas.prototype.convertToBlob==='function'){
+        let surface:HTMLCanvasElement|OffscreenCanvas|undefined;
+        try{
+            surface=await renderPhotoSurface(photo,settings,undefined,undefined,t=>{timing=t;},mode,true);
+            const w=surface.width,h=surface.height,encodeAt=performance.now();
+            const {blob,engine}=await encodeExportOffscreen(surface as OffscreenCanvas,mime,options.quality);
+            if(!blob.size||blob.type!==mime)throw Error('Offscreen encoder returned wrong format');
+            record(w,h,encodeAt,engine);
+            return blob;
+        }catch(error){
+            log('Offscreen worker unavailable; retrying compatible encoder: '+String(error),'warn');
+            if(surface){surface.width=0;surface.height=0;surface=undefined;}
+            try{
+                surface=await renderPhotoSurface(photo,settings,undefined,undefined,t=>{timing=t;},mode,true);
+                const w=surface.width,h=surface.height,encodeAt=performance.now();
+                const blob=await (surface as OffscreenCanvas).convertToBlob(options);
+                if(!blob.size||blob.type!==mime)throw Error('Offscreen encoder returned wrong format');
+                record(w,h,encodeAt,'offscreen-fallback');
+                return blob;
+            }catch(fallbackError){log('Offscreen export unavailable: '+String(fallbackError),'warn');}
+        }finally{
+            if(surface){surface.width=0;surface.height=0;}
+        }
+    }
+    const canvas=await renderPhotoToCanvas(photo,settings,undefined,undefined,t=>{timing=t;},mode);
     const w=canvas.width,h=canvas.height,encodeAt=performance.now();
-    return new Promise((resolve, reject) => {
-        canvas.toBlob(
-            (blob) => {
-                canvas.width=0;canvas.height=0;
-                if (blob){
-                    log('Export render '+w+'x'+h+' '+format+': read '+Math.round(timing.read)+'ms, decode '+Math.round(timing.decode)+'ms, draw '+Math.round(timing.draw)+'ms, encode '+Math.round(performance.now()-encodeAt)+'ms');
-                    resolve(blob);
-                }else reject(new Error('Failed to create blob'));
-            },
-            format === 'jpeg' ? 'image/jpeg' : 'image/png',
-            format === 'jpeg' ? quality : undefined
-        );
-    });
+    try{
+        const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Failed to create blob')),mime,options.quality));
+        record(w,h,encodeAt,'html');
+        return blob;
+    }finally{canvas.width=0;canvas.height=0;}
 }
 
 // Process imported image (strip EXIF, fix orientation)
