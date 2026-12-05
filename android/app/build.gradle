@@ -1,5 +1,13 @@
 apply plugin: 'com.android.application'
 
+// Read the Maps SDK key from ignored local.properties or a build secret.
+// The key is injected into the native manifest only and is never exposed in JS.
+def mapsLocalProperties = new Properties()
+def mapsLocalFile = rootProject.file("local.properties")
+if (mapsLocalFile.exists()) mapsLocalFile.withInputStream { mapsLocalProperties.load(it) }
+def timestampMapsApiKey = System.getenv("TIMESTAMP_GOOGLE_MAPS_API_KEY") ?: mapsLocalProperties.getProperty("mapsApiKey", "")
+if (!timestampMapsApiKey?.trim()) logger.warn("Google Maps API key missing: native Google Maps will not load until configured locally.")
+
 android {
     namespace "com.example.timestamp"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +15,9 @@ android {
         applicationId "com.example.timestamp"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 10700
-        versionName "1.7.0"
+        versionCode 10701
+        versionName "1.7.1"
+        manifestPlaceholders = [MAPS_API_KEY: timestampMapsApiKey]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

@@ -11,7 +11,7 @@ let wake:ReturnType<typeof setTimeout>|undefined;
 export function prioritizePreviewMotion(ms=180){
     quietAfter=Math.max(quietAfter,performance.now()+ms);
 }
-async function waitForQuiet(){
+export async function waitForPreviewQuiet(){
     while(performance.now()<quietAfter){
         await new Promise<void>(resolve=>setTimeout(resolve,Math.max(1,quietAfter-performance.now())));
     }
@@ -35,7 +35,7 @@ export function getPreview(photo:Photo,settings:Settings,priority=0):Promise<HTM
     }
     const promise=new Promise<HTMLCanvasElement>((resolve,reject)=>{
         jobs.push({id:photo.id,priority,run:()=>{
-            void renderPhotoToCanvas(photo,settings,1200,waitForQuiet).then(resolve,reject).finally(()=>{
+            void renderPhotoToCanvas(photo,settings,1200,waitForPreviewQuiet).then(resolve,reject).finally(()=>{
                 working=false;
                 setTimeout(pump,0);
             });

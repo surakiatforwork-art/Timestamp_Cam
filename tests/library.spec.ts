@@ -1235,3 +1235,36 @@ test('group collapse keeps the viewed member as preview cover and settings stay 
     await expect(active).toHaveAttribute('data-cover-test','same');
     await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','false');
 });
+
+
+test('preview opening renders thumbnail first, defers sharp canvas and hidden drawer',async({page})=>{
+    await seed(page,4);
+    // Programmatic click plus MutationObserver lets us inspect the first
+    // committed frame without Playwright waiting for the sheet to settle.
+    const first=await page.evaluate(()=>new Promise<{ready:string|null;slides:number;placeholder:boolean;canvasVisible:boolean;drawer:number}>(resolve=>{
+        const observer=new MutationObserver(()=>{
+            const sheet=document.querySelector('.preview-sheet');
+            if(!sheet)return;
+            observer.disconnect();
+            const canvas=sheet.querySelector('.active-preview-canvas')!;
+            resolve({ready:sheet.getAttribute('data-entry-ready'),slides:sheet.querySelectorAll('.preview-slide').length,
+                placeholder:!!sheet.querySelector('.preview-placeholder'),canvasVisible:getComputedStyle(canvas).visibility==='visible',
+                drawer:sheet.querySelectorAll('.preview-controls').length});
+        });
+        observer.observe(document.body,{childList:true,subtree:true});
+        (document.querySelector('[data-card-id="photo-1"]') as HTMLElement).click();
+    }));
+    expect(first).toEqual({ready:'false',slides:1,placeholder:true,canvasVisible:false,drawer:0});
+    const sheet=page.locator('.preview-sheet');
+    await expect(sheet).toHaveAttribute('data-entry-ready','true');
+    await expect(sheet.locator('.active-preview-canvas')).toBeVisible();
+    await expect(sheet.locator('.preview-slide')).toHaveCount(3);
+    await expect(sheet.locator('.preview-controls')).toHaveCount(0);
+    await sheet.locator('.preview-settings-grip').click();
+    await expect(sheet.locator('.preview-controls')).toBeVisible();
+    await expect(sheet.locator('.date-time-wheel-trigger')).toBeVisible();
+    await sheet.locator('.preview-settings-grip').click();
+    await sheet.locator('.modal-header .icon-btn').click();
+    await expect(sheet).toHaveCount(0);
+    await expect(page.locator('.thumbnail')).toHaveCount(4);
+});

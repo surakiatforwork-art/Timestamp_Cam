@@ -1,4 +1,6 @@
 import { Geolocation } from '@capacitor/geolocation';
+import { Capacitor } from '@capacitor/core';
+import { NativeGeocoder, type NativeGeocodeResult } from './nativeGeocoder';
 import { OpenLocationCode } from 'open-location-code';
 import type { LocationDetails } from '../types';
 
@@ -10,6 +12,7 @@ export interface LocationSearchResult {
     lng: number;
     displayName: string | null;
     details: LocationDetails | null;
+    title?: string | null;
 }
 
 export interface ReverseGeocodeResult {
@@ -56,6 +59,16 @@ export async function reverseGeocodeDetails(
     lat: number,
     lng: number
 ): Promise<ReverseGeocodeResult | null> {
+    if (Capacitor.getPlatform() === 'android') {
+        try {
+            const native = await NativeGeocoder.reverseGeocode({ latitude: lat, longitude: lng, language: 'th-TH' });
+            if (native.found && native.displayName) {
+                return { displayName: native.displayName, details: native.details ?? null };
+            }
+        } catch (error) {
+            console.warn('Android Geocoder unavailable; using web fallback:', error);
+        }
+    }
     try {
         const url = `${NOMINATIM_BASE}/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=th`;
         const res = await fetch(url, {
@@ -82,6 +95,17 @@ export async function reverseGeocodeDetails(
 export async function forwardGeocode(
     query: string
 ): Promise<{ lat: number; lng: number; displayName: string; details: LocationDetails | null } | null> {
+    if (Capacitor.getPlatform() === 'android') {
+        try {
+            const native = await NativeGeocoder.forwardGeocode({ query: query.trim(), limit: 1, language: 'th-TH' });
+            const first = native.results?.[0];
+            if (first && Number.isFinite(first.lat) && Number.isFinite(first.lng)) {
+                return { lat: first.lat, lng: first.lng, displayName: first.displayName ?? first.title ?? query, details: first.details ?? null };
+            }
+        } catch (error) {
+            console.warn('Android Geocoder search unavailable; using web fallback:', error);
+        }
+    }
     try {
         const url = `${NOMINATIM_BASE}/search?format=jsonv2&addressdetails=1&q=${encodeURIComponent(query)}&limit=1&accept-language=th`;
         const res = await fetch(url, {
@@ -105,6 +129,41 @@ export async function forwardGeocode(
         console.error('Forward geocode failed:', e);
         return null;
     }
+}
+
+
+export async function searchLocationCandidates(
+    query: string,
+    reference?: Coordinate | null
+): Promise<LocationSearchResult[]> {
+    const normalized = query.trim();
+    if (!normalized) return [];
+    const coordinates = parseDecimalCoordinates(normalized) ?? parseDMSCoordinates(normalized);
+    if (coordinates) return [await withAddress(coordinates)];
+    const plusCode = await resolvePlusCode(normalized, reference);
+    if (plusCode) return [plusCode];
+
+    if (Capacitor.getPlatform() === 'android') {
+        try {
+            const response = await NativeGeocoder.forwardGeocode({ query: normalized, limit: 6, language: 'th-TH' });
+            const seen = new Set<string>();
+            const results = (response.results ?? []).filter((item: NativeGeocodeResult) => {
+                if (!Number.isFinite(item.lat) || !Number.isFinite(item.lng)) return false;
+                const key = `${item.lat.toFixed(5)},${item.lng.toFixed(5)}`;
+                if (seen.has(key)) return false;
+                seen.add(key);
+                return true;
+            }).map(item => ({
+                lat: item.lat, lng: item.lng, displayName: item.displayName ?? null,
+                details: item.details ?? null, title: item.title ?? null,
+            }));
+            if (results.length) return results;
+        } catch (error) {
+            console.warn('Android Geocoder suggestions unavailable; using web fallback:', error);
+        }
+    }
+    const result = await forwardGeocode(normalized);
+    return result ? [result] : [];
 }
 
 export async function resolveLocationQuery(
@@ -256,10 +315,11 @@ function isValidCoordinate(lat: number, lng: number): boolean {
 
 // Get current GPS position using Capacitor Geolocation
 export async function getCurrentPosition(): Promise<{ lat: number; lng: number }> {
-    // Request permission first
-    const hasPermission = await requestLocationPermission();
-    if (!hasPermission) {
-        throw new Error('Location permission denied');
+    // Native platforms need an explicit permission request. Browsers prompt
+    // from getCurrentPosition itself and may not support Capacitor requestPermissions.
+    if (Capacitor.getPlatform() !== 'web') {
+        const hasPermission = await requestLocationPermission();
+        if (!hasPermission) throw new Error('Location permission denied');
     }
 
     try {

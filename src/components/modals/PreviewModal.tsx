@@ -3,7 +3,7 @@ import { chooseDownloadMode, confirmAction } from '../common/ConfirmDialog';
 import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Layers, Download, LoaderCircle, LocateFixed, Map, MapPin, Search, Timer, Trash2, X } from 'lucide-react';
 import { memo, useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
-import { getPreview, prioritizePreviewMotion } from '../../lib/previewCache';
+import { getPreview, prioritizePreviewMotion, waitForPreviewQuiet } from '../../lib/previewCache';
 import { downloadOne } from '../../lib/download';
 import { finishDownload } from '../../lib/downloadCleanup';
 import { log } from '../../lib/logger';
@@ -12,8 +12,8 @@ import type { DownloadFormat, Photo, Settings as AppSettings } from '../../types
 import DateTimeWheelPicker from '../common/DateTimeWheelPicker';
 
 // Keep only the current photo and its two neighbours rendered at preview resolution.
-const PreviewSlide=memo(function PreviewSlide({ photo, settings, relative, group, expanded }: {
-    photo: Photo; settings: AppSettings; relative: number; group?:Photo[]; expanded?:boolean;
+const PreviewSlide=memo(function PreviewSlide({ photo, settings, relative, group, expanded, allowRender }: {
+    photo: Photo; settings: AppSettings; relative: number; group?:Photo[]; expanded?:boolean; allowRender:boolean;
 }) {
     const canvas=useRef<HTMLCanvasElement>(null);
     const [ready,setReady]=useState(false);
@@ -22,9 +22,11 @@ const PreviewSlide=memo(function PreviewSlide({ photo, settings, relative, group
     active.current=relative===0;
     const request=useRef(0);
     useEffect(()=>{
+        if(!allowRender)return;
         const token=++request.current;
         setFailed(false);
-        const load=()=>{void getPreview(photo,settings,active.current?0:1).then(result=>{
+        const load=()=>{void getPreview(photo,settings,active.current?0:1).then(async result=>{
+            await waitForPreviewQuiet();
             if(token!==request.current||!canvas.current)return;
             const el=canvas.current;
             el.width=result.width;el.height=result.height;
@@ -34,11 +36,11 @@ const PreviewSlide=memo(function PreviewSlide({ photo, settings, relative, group
         const timer=active.current?undefined:setTimeout(load,180);
         if(active.current)load();
         return()=>{request.current++;clearTimeout(timer);};
-    },[photo,settings]);
+    },[photo,settings,allowRender]);
     useEffect(()=>{
-        if(relative===0&&!ready)void getPreview(photo,settings,0).catch(()=>{});
+        if(allowRender&&relative===0&&!ready)void getPreview(photo,settings,0).catch(()=>{});
         if(relative!==0&&canvas.current)canvas.current.style.transform='';
-    },[relative,ready,photo,settings]);
+    },[relative,ready,photo,settings,allowRender]);
     const stack=group&&group.length>1;
     const ratio=settings.outputMode==='preset'?settings.presetSize.w/settings.presetSize.h:photo.width/photo.height;
     const rear=stack?group.filter(p=>p.id!==photo.id).slice(0,2):[];
@@ -47,8 +49,8 @@ const PreviewSlide=memo(function PreviewSlide({ photo, settings, relative, group
             {member.thumbUrl&&<img src={member.thumbUrl} alt="" draggable={false}/>}
         </div>)}
         <div className="preview-stack-front">
-        {!ready&&photo.thumbUrl&&<img className="preview-placeholder" src={photo.thumbUrl} alt="" draggable={false}
-            style={{objectFit:settings.outputMode==='preset'&&settings.fitMode==='cover'?'cover':'contain'}}/>}
+        {!ready&&photo.thumbUrl&&<div className="preview-placeholder-frame" style={{'--preview-ratio':ratio} as React.CSSProperties}><img className="preview-placeholder" src={photo.thumbUrl} alt="" draggable={false}
+            style={{objectFit:settings.outputMode==='preset'&&settings.fitMode==='cover'?'cover':'contain'}}/></div>}
         <canvas ref={canvas} className={relative===0?'active-preview-canvas':''} style={{visibility:ready?'visible':'hidden'}}/>
         {!ready&&!failed&&!photo.thumbUrl&&<span className="loading-spinner" aria-hidden="true"/>}
         {failed&&<span className="preview-load-error">เปิดภาพไม่สำเร็จ</span>}
@@ -70,6 +72,29 @@ export default function PreviewModal() {
     const drawerPointer=useRef<{id:number;y:number;height:number;max:number;moved:boolean}|null>(null);
     const drawerToken=useRef(0);
     const [settingsOpen,setSettingsOpen]=useState(false);
+    const [drawerMounted,setDrawerMounted]=useState(false);
+    const [entryReady,setEntryReady]=useState(false);
+    // Let the compositor finish the opening motion before requesting full
+    // originals or building the hidden neighbouring photo canvases.
+    useLayoutEffect(()=>{
+        const sheet=modalRef.current;
+        if(!sheet)return;
+        let disposed=false,frame=0,timeout:ReturnType<typeof setTimeout>|undefined;
+        const finish=()=>{
+            if(disposed)return;
+            clearTimeout(timeout);setEntryReady(true);
+        };
+        if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){finish();return;}
+        prioritizePreviewMotion(320);
+        frame=requestAnimationFrame(()=>{
+            if(disposed)return;
+            const motions=sheet.getAnimations().filter(a=>a.playState==='running'||a.pending);
+            if(!motions.length){finish();return;}
+            void Promise.all(motions.map(a=>a.finished.catch(()=>{}))).then(finish);
+            timeout=setTimeout(finish,420);
+        });
+        return()=>{disposed=true;cancelAnimationFrame(frame);clearTimeout(timeout);};
+    },[]);
     const [drawerMoving,setDrawerMoving]=useState(false);
     const drawerMovingRef=useRef(false);
     const groupReveal=useRef<number|null>(null);
@@ -111,6 +136,7 @@ export default function PreviewModal() {
     const viewportRef = useRef<HTMLDivElement>(null);
     const modalRef = useRef<HTMLDivElement>(null);
     const backdropRef = useRef<HTMLDivElement>(null);
+    const shadeRef = useRef<HTMLDivElement>(null);
     const zoomMotion = useRef<Animation | null>(null);
     const dismissMotion = useRef<Animation | null>(null);
     const backdropMotion = useRef<Animation | null>(null);
@@ -265,17 +291,17 @@ export default function PreviewModal() {
     function setDismiss(y: number) {
         dismissY.current = Math.max(0,y);
         if (modalRef.current) modalRef.current.style.transform = `translate3d(0,${dismissY.current}px,0)`;
-        if (backdropRef.current) backdropRef.current.style.backgroundColor = `rgba(0,0,0,${Math.max(0,.66*(1-dismissY.current/Math.max(1,modalRef.current?.offsetHeight??600)))})`;
+        if (shadeRef.current) shadeRef.current.style.opacity = String(Math.max(0,1-dismissY.current/Math.max(1,modalRef.current?.offsetHeight??600)));
     }
     function restoreDismiss() {
         dismissMotion.current?.cancel(); backdropMotion.current?.cancel();
         const modal = modalRef.current, y = dismissY.current;
-        const shade = backdropRef.current;
-        const color = shade ? getComputedStyle(shade).backgroundColor : '';
+        const shade = shadeRef.current;
+        const opacity = shade ? getComputedStyle(shade).opacity : '1';
         setDismiss(0);
         if (!modal || !y || reducedMotion()) return;
         dismissMotion.current = modal.animate([{transform:`translate3d(0,${y}px,0)`},{transform:'translate3d(0,0,0)'}],{duration:180,easing:'cubic-bezier(.2,.8,.2,1)'});
-        if(shade)backdropMotion.current=shade.animate([{backgroundColor:color},{backgroundColor:'rgba(0,0,0,.66)'}],{duration:180,easing:'ease-out'});
+        if(shade)backdropMotion.current=shade.animate([{opacity},{opacity:1}],{duration:180,easing:'ease-out'});
     }
     function gripStart(e:React.PointerEvent<HTMLDivElement>) {
         if(e.button!==0 || busy || actionLock.current || navigationPending.current || closing.current || pointersRef.current.size || grip.current)return;
@@ -327,14 +353,15 @@ export default function PreviewModal() {
         if(!force)revealCard();
         if (reducedMotion() || !modalRef.current) { closeModal(); return; }
         setClosingView(true);
+        prioritizePreviewMotion(270);
         zoomMotion.current?.cancel();
         const modal = modalRef.current;
         const start=getComputedStyle(modal).transform;
-        const shade=backdropRef.current;
-        const color=shade?getComputedStyle(shade).backgroundColor:'rgba(0,0,0,.66)';
+        const shade=shadeRef.current;
+        const opacity=shade?getComputedStyle(shade).opacity:'1';
         dismissMotion.current?.cancel();backdropMotion.current?.cancel();
         const motion=modal.animate([{transform:start==='none'?'translate3d(0,0,0)':start},{transform:`translate3d(0,${modal.offsetHeight+24}px,0)`}],{duration:230,easing:'cubic-bezier(.4,0,.85,.6)',fill:'forwards'});
-        if(shade)backdropMotion.current=shade.animate([{backgroundColor:color},{backgroundColor:'rgba(0,0,0,0)'}],{duration:230,easing:'ease-out',fill:'forwards'});
+        if(shade)backdropMotion.current=shade.animate([{opacity},{opacity:0}],{duration:230,easing:'ease-out',fill:'forwards'});
         dismissMotion.current=motion;
         void motion.finished.then(()=>closeModal()).catch(()=>{});
     }
@@ -563,7 +590,7 @@ export default function PreviewModal() {
     }
     if (state.settings.showRemark && photo.remark?.trim()) lineCount++;
     const previewInfo = `Preview: ${outputW}×${outputH} • Overlay ${lineCount} บรรทัด`;
-    const nearby = [-1, 0, 1].flatMap(relative => {
+    const nearby = (entryReady?[-1,0,1]:[0]).flatMap(relative => {
         const id=sequence[position+relative];
         const item=photoById.get(id)??(id===photo.id?photo:undefined);
         const block=expandedGroup?currentGroup:blocks.find(b=>blockCover(b)===id);
@@ -647,6 +674,7 @@ export default function PreviewModal() {
     function settleDrawer(open:boolean):Promise<void>{
         const el=drawerRef.current;
         if(!el)return Promise.resolve();
+        if(open)setDrawerMounted(true);
         stopDrawerMotion();
         const start=el.getBoundingClientRect().height,target=open?drawerMaximum():0;
         const token=++drawerToken.current;
@@ -676,7 +704,7 @@ export default function PreviewModal() {
     function drawerMove(e:React.PointerEvent<HTMLButtonElement>){
         const d=drawerPointer.current;if(!d||d.id!==e.pointerId)return;
         const dy=e.clientY-d.y;
-        if(Math.abs(dy)>6&&!d.moved){d.moved=true;markDrawerMoving(true);if(transformRef.current.zoom>1.001)applyTransform(1,0,0);}
+        if(Math.abs(dy)>6&&!d.moved){d.moved=true;if(dy<0)setDrawerMounted(true);markDrawerMoving(true);if(transformRef.current.zoom>1.001)applyTransform(1,0,0);}
         if(d.moved){prioritizePreviewMotion();drawerHeight(Math.max(0,Math.min(d.max,d.height-dy)));}
     }
     function drawerEnd(e:React.PointerEvent<HTMLButtonElement>){
@@ -923,7 +951,8 @@ export default function PreviewModal() {
 
     return (
         <div ref={backdropRef} className={`modal-backdrop preview-modal ${closingView ? "preview-closing" : ""}`} onClick={() => requestClose()}>
-            <div ref={modalRef} className="modal-content preview-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-sheet-title" onClick={(e) => e.stopPropagation()}>
+            <div ref={shadeRef} className="preview-scrim" aria-hidden="true"/>
+            <div ref={modalRef} data-entry-ready={entryReady?'true':'false'} className="modal-content preview-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-sheet-title" onClick={(e) => e.stopPropagation()}>
                 <div className="preview-sheet-grip" aria-hidden="true" onPointerDown={gripStart} onPointerMove={gripMove} onPointerUp={gripEnd} onPointerCancel={gripEnd} onLostPointerCapture={gripEnd}><span/></div>
                 <div className="modal-header">
                     <h2 id="preview-sheet-title">{collapsedGroup?'กลุ่ม · '+currentGroup!.items.length+' รูป':'รูปที่ '+(position+1)+' / '+sequence.length}</h2>
@@ -937,7 +966,7 @@ export default function PreviewModal() {
                     onPointerUp={endGesture} onPointerCancel={endGesture} onLostPointerCapture={endGesture}
                     >
                     <div className="preview-track" ref={trackRef}>
-                        {nearby.map(({ item, relative,group }) => <PreviewSlide key={item.id} photo={item} settings={state.settings} relative={relative} group={group} expanded={!!expandedGroup} />)}
+                        {nearby.map(({ item, relative,group }) => <PreviewSlide key={item.id} photo={item} settings={state.settings} relative={relative} group={group} expanded={!!expandedGroup} allowRender={entryReady} />)}
                     </div>
                 </div>
 
@@ -957,7 +986,7 @@ export default function PreviewModal() {
                     <span className="preview-settings-handle"/><span className="preview-settings-label">{settingsOpen?<ChevronDown size={17}/>:<ChevronUp size={17}/>} ตั้งค่าภาพ</span>
                 </button>
                 <div id="preview-photo-settings" className="preview-settings-drawer" data-open={settingsOpen?'true':'false'} data-moving={drawerMoving?'true':'false'} ref={drawerRef} aria-hidden={!settingsOpen}>
-                <div className="preview-controls" style={{ pointerEvents: transitioning || busy || !settingsOpen ? 'none' : undefined }}>
+                {drawerMounted&&<div className="preview-controls" style={{ pointerEvents: transitioning || busy || !settingsOpen ? 'none' : undefined }}>
                     {/* Time settings for this photo */}
                     <div className="preview-section">
                         <h4>เวลาสำหรับรูปนี้</h4>
@@ -1070,7 +1099,7 @@ export default function PreviewModal() {
                             )}
                         </div>
                     </div>
-                </div>
+                </div>}
 
                 </div>
                 <div className="preview-actions" style={{ pointerEvents: transitioning || busy ? 'none' : undefined }}>

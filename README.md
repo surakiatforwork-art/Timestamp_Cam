@@ -8,7 +8,7 @@
 - 📥 นำเข้ารูปจากเครื่อง (หลายรูป)
 - 🕐 Timestamp overlay 2 บรรทัด (Network/Local)
 - 📍 Location overlay (Lat/Lng + ที่อยู่)
-- 🗺️ เลือกตำแหน่งบนแผนที่ (Leaflet + OSM)
+- 🗺️ เลือกตำแหน่งบนแผนที่ (Google Maps Native on Android (Leaflet + OSM remains browser fallback))
 - 💾 ดาวน์โหลดรายรูป / ทั้งหมด (ZIP)
 - 🔒 ข้อมูลถาวรในเครื่อง (IndexedDB)
 - 📐 Preset sizes (แนวตั้ง/แนวนอน)
@@ -19,7 +19,9 @@
 - React 18 + TypeScript + Vite
 - Capacitor 6 (Android)
 - Dexie.js (IndexedDB)
-- Leaflet + OpenStreetMap
+- Google Maps SDK for Android via @capacitor/google-maps
+- Android Geocoder through a native Capacitor plugin
+- Leaflet + OpenStreetMap (browser fallback)
 - JSZip
 
 ## Development
@@ -65,6 +67,20 @@ npx cap sync android
 npx cap open android
 ```
 
+### Google Maps SDK (Android)
+
+Android uses the native Google Maps SDK. Location search and reverse geocoding use Android System Geocoder, matching the GeoX implementation; this integration does not call Places API or Google Geocoding API.
+
+Set the Maps SDK key in android/local.properties (this file is ignored by Git):
+
+    mapsApiKey=YOUR_ANDROID_MAPS_SDK_KEY
+
+Alternatively, set TIMESTAMP_GOOGLE_MAPS_API_KEY as a CI/Codemagic environment secret. Never commit the key or place it in the JavaScript bundle.
+
+- Google currently lists unlimited no-charge mobile usage for the Maps SDK for Android; an active Billing account is still required.
+- The Google Cloud project must have Billing enabled and Maps SDK for Android enabled.
+- If the key is restricted to Android apps, allow package com.example.timestamp and the SHA-1 signing certificate used for the build.
+- Browser builds retain the Leaflet/OSM fallback because the reused key is for the Android SDK, not the Maps JavaScript API.
 ### Build with Codemagic (Recommended)
 
 1. Push โค้ดขึ้น GitHub

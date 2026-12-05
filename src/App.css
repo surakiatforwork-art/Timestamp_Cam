@@ -727,20 +727,190 @@
 }
 
 /* ========== MAP MODAL ========== */
+.map-modal { background: rgba(0,0,0,.30); }
 .map-modal .modal-content {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
     width: 100%;
-    max-width: 600px;
-    height: 80vh;
+    max-width: 720px;
+    height: min(88vh, 820px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
 }
 
+.map-modal .modal-header,
+.map-modal .modal-footer {
+    background: var(--popup-surface);
+}
+.map-modal .modal-header { border-radius: var(--popup-radius) var(--popup-radius) 0 0; }
+.map-modal .modal-footer { border-radius: 0 0 var(--popup-radius) var(--popup-radius); }
+
 .map-container {
+    position: relative;
     flex: 1;
     min-height: 300px;
+    overflow: hidden;
+    background: transparent;
+}
+
+.google-map-native,
+.web-map-fallback {
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: 300px;
+    background: transparent;
 }
 
 .map-container .leaflet-container {
     height: 100%;
     width: 100%;
+}
+.map-container .leaflet-top.leaflet-left { top: 64px; left: auto; right: 12px; }
+
+.map-search-overlay {
+    position: absolute;
+    z-index: 5;
+    top: 12px;
+    left: 12px;
+    right: 68px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.map-search-field {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 48px;
+    padding: 0 10px 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    box-shadow: 0 3px 14px rgba(0,0,0,.18);
+}
+
+.map-search-field input {
+    min-width: 0;
+    flex: 1;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 14px;
+}
+
+.map-search-field button {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--accent-dim);
+    color: var(--accent);
+}
+
+.map-search-field button:disabled { opacity: .45; }
+
+.map-search-results {
+    max-height: min(36vh, 280px);
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    background: var(--bg-primary);
+    box-shadow: 0 5px 18px rgba(0,0,0,.2);
+}
+
+.map-search-result {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    width: 100%;
+    padding: 12px 14px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-primary);
+    text-align: left;
+}
+
+.map-search-result:last-child { border-bottom: 0; }
+.map-search-result > .ui-icon { flex: 0 0 auto; margin-top: 2px; color: var(--accent); }
+.map-search-result span { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.map-search-result strong { font-size: 13px; font-weight: 600; }
+.map-search-result small { color: var(--text-secondary); font-size: 11px; line-height: 1.4; }
+
+.map-current-control {
+    position: absolute;
+    z-index: 5;
+    top: 14px;
+    right: 12px;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--bg-primary);
+    color: var(--accent);
+    box-shadow: 0 3px 14px rgba(0,0,0,.18);
+}
+
+.map-current-control:disabled { opacity: .5; }
+
+.map-loading-state,
+.map-error-state {
+    position: absolute;
+    z-index: 4;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: calc(100% - 32px);
+    padding: 11px 14px;
+    border-radius: 12px;
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    box-shadow: 0 3px 16px rgba(0,0,0,.16);
+    font-size: 12px;
+    text-align: center;
+}
+
+.map-error-state { color: var(--danger, #d34b4b); }
+.map-location-legend {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 14px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+.map-legend-current,
+.map-legend-selected { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; }
+.map-legend-current { background: #2587ff; border: 2px solid white; box-shadow: 0 0 0 1px #2587ff; }
+.map-legend-selected { background: #d94b45; }
+.map-modal-footer { align-items: center; flex-wrap: wrap; gap: 8px; }
+.map-selection-summary { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 3px; color: var(--text-secondary); font-size: 11px; }
+.map-selection-summary strong { display: flex; align-items: center; gap: 5px; overflow: hidden; color: var(--text-primary); font-size: 12px; font-weight: 600; }
+.map-selection-summary strong .ui-icon { flex: 0 0 auto; color: var(--accent); }
+.map-selection-summary small { overflow-wrap: anywhere; color: var(--text-muted); font-size: 10px; }
+.map-use-current { white-space: nowrap; }
+
+@media (max-width: 560px) {
+    .map-modal .modal-content { width: 100%; max-width: none; height: min(90dvh, 900px); border-radius: 18px 18px 0 0; }
+    .map-modal .modal-footer { padding: 10px; }
+    .map-selection-summary { flex-basis: 100%; }
+    .map-modal-footer .btn { flex: 1; min-width: 0; justify-content: center; padding-left: 10px; padding-right: 10px; font-size: 12px; }
 }
 
 /* ========== TRASH MODAL ========== */
@@ -1386,3 +1556,93 @@ html.native-camera-visible .topbar,html.native-camera-visible .bottom-controls {
 .gesture-hand-ring .gesture-confirm-icon svg {width:100%;height:100%;overflow:visible;}
 .gesture-hand-ring .gesture-confirm-icon svg * {stroke:currentColor;fill:none;}
 .gesture-confidence-setting .gesture-confidence-value {white-space:nowrap;}
+
+/* Native Google Maps sits beneath the transparent WebView layer. */
+.modal-backdrop.map-modal { background: rgba(0,0,0,.30); }
+/* Android Maps renders below the WebView. The entire chain of ancestors
+   must be transparent, not merely the custom map element. Keep the UI
+   mounted but hide its background while the native map picker is open. */
+html.timestamp-native-map-open,
+html.timestamp-native-map-open body,
+html.timestamp-native-map-open #root,
+html.timestamp-native-map-open .app { background: transparent !important; }
+html.timestamp-native-map-open .app > :not(.native-map-mode):not(.toast-container):not(.toast) { visibility:hidden; }
+.modal-backdrop.map-modal.native-map-mode {
+    background: transparent !important;
+    padding: 0;
+    align-items: stretch;
+    justify-content: stretch;
+    animation: none;
+    backdrop-filter: none;
+}
+.modal-backdrop.map-modal.native-map-mode > .modal-content {
+    width:100%; max-width:none;
+    height:100%; max-height:none;
+    padding:0;
+    background:transparent !important;
+    border:0; border-top:var(--safe-top) solid var(--popup-surface,var(--bg-primary));
+    border-bottom:var(--safe-bottom) solid var(--popup-surface,var(--bg-primary));
+    border-radius:0; box-shadow:none;
+    animation:none;
+    transform:none;
+    gap:0;
+}
+.native-map-mode .modal-header,
+.native-map-mode .modal-footer,
+.native-map-mode .map-location-legend {
+    background:var(--popup-surface,var(--bg-primary));
+    border-radius:0;
+    flex-shrink:0;
+}
+
+
+.native-map-mode .map-container {
+    min-height:0;
+    flex:1 1 0;
+    background:transparent !important;
+}
+.native-map-mode .google-map-native {
+    position:absolute;inset:0;
+    width:100%;height:100%;min-height:0;
+    background:transparent !important;
+}
+.native-map-mode .map-current-control { display:grid; }
+
+
+/* Keep the native viewport free of overlapping HTML controls. This enables
+   direct Android motion dispatch and avoids expensive WebView hit testing. */
+.map-toolbar {
+    position:relative; flex:0 0 auto; display:flex; align-items:flex-start;
+    gap:8px; padding:8px 12px; background:var(--popup-surface,var(--bg-primary));
+    min-width:0;
+}
+.map-toolbar .map-search-overlay {
+    position:static; flex:1; min-width:0; gap:6px;
+}
+.map-toolbar .map-search-field {box-shadow:none;min-height:44px;}
+.map-toolbar .map-current-control {
+    position:static; flex:0 0 44px; box-shadow:none; display:grid;
+}
+.map-toolbar .map-search-results {max-height:min(25dvh,210px);box-shadow:none;}
+.map-modal .map-container {min-height:0;flex:1 1 0;}
+.map-modal .web-map-fallback {min-height:0;}
+.map-modal .map-container .leaflet-top.leaflet-left {top:0;left:0;right:auto;}
+.map-modal .map-selection-summary strong {display:block;white-space:nowrap;text-overflow:ellipsis;}
+.map-modal .map-selection-summary strong .ui-icon {vertical-align:middle;}
+
+
+/* Preview opening: independent compositor layers, thumbnail-first. Avoid
+   painting the live backdrop and building hidden controls during motion. */
+.modal-backdrop.preview-modal {background:transparent;animation:none;backdrop-filter:none;}
+.preview-modal .preview-scrim {position:absolute;inset:0;background:var(--popup-scrim);pointer-events:none;animation:fadeIn 240ms ease-out;will-change:opacity;}
+.preview-modal .preview-sheet {position:relative;animation:preview-sheet-in 280ms cubic-bezier(.18,.82,.24,1);will-change:transform;}
+.preview-slide .preview-placeholder-frame {
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:min(100cqw,calc(100cqh * var(--preview-ratio)));
+    height:min(100cqh,calc(100cqw / var(--preview-ratio)));
+    background:#000;overflow:hidden;
+}
+.preview-slide .preview-placeholder-frame .preview-placeholder {width:100%;height:100%;object-fit:contain;}
+@media(prefers-reduced-motion:reduce){
+    .preview-modal .preview-sheet,.preview-modal .preview-scrim {animation:none;}
+}

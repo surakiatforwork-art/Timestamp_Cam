@@ -48,6 +48,65 @@ public class MainActivity extends BridgeActivity {
     private final java.util.Set<Integer> heldShutterKeys = new java.util.HashSet<>();
     public void setShutterEnabled(boolean enabled) { shutterEnabled = enabled; }
 
+    // The Capacitor Maps plugin normally sends every motion event through
+    // WebView JavaScript for hit testing. Our map has no overlapping controls,
+    // so Android can dispatch an entire gesture directly to the native MapView.
+    private String directMapId;
+    private android.view.View directMapGesture;
+    private int directMapEvents;
+    private android.view.View findDirectMap(String id) {
+        if(id==null||!id.matches("timestamp-location-[a-zA-Z0-9_-]+")||
+            getBridge()==null||getBridge().getWebView()==null)return null;
+        android.view.ViewParent parent=getBridge().getWebView().getParent();
+        if(!(parent instanceof android.view.ViewGroup))return null;
+        android.view.View wrapper=((android.view.ViewGroup)parent).findViewWithTag(id);
+        if(!(wrapper instanceof android.view.ViewGroup))return null;
+        android.view.ViewGroup group=(android.view.ViewGroup)wrapper;
+        return group.getChildCount()==1?group.getChildAt(0):null;
+    }
+    boolean setDirectMapTouch(String id,boolean enabled){
+        if(!enabled){
+            if(id.equals(directMapId)){cancelDirectMapGesture();directMapId=null;}
+            return false;
+        }
+        if(findDirectMap(id)==null)return false;
+        cancelDirectMapGesture();directMapId=id;
+        Log.i("TimestampMap","Direct native touch enabled");
+        return true;
+    }
+    private void cancelDirectMapGesture(){
+        if(directMapGesture==null)return;
+        long now=android.os.SystemClock.uptimeMillis();
+        android.view.MotionEvent cancel=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_CANCEL,0,0,0);
+        try{directMapGesture.dispatchTouchEvent(cancel);}finally{cancel.recycle();directMapGesture=null;}
+    }
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){
+        int action=event.getActionMasked();
+        if(action==android.view.MotionEvent.ACTION_DOWN){
+            cancelDirectMapGesture();
+            android.view.View map=findDirectMap(directMapId);
+            if(map!=null&&map.isShown()&&map.getWidth()>0&&map.getHeight()>0){
+                int[] xy=new int[2];map.getLocationInWindow(xy);
+                float x=event.getX()-xy[0],y=event.getY()-xy[1];
+                if(x>=0&&y>=0&&x<map.getWidth()&&y<map.getHeight()){
+                    directMapGesture=map;directMapEvents=0;
+                }
+            }
+        }
+        android.view.View target=directMapGesture;
+        if(target==null)return super.dispatchTouchEvent(event);
+        if(!target.isAttachedToWindow()){directMapGesture=null;return true;}
+        int[] xy=new int[2];target.getLocationInWindow(xy);
+        android.view.MotionEvent local=android.view.MotionEvent.obtain(event);
+        local.offsetLocation(-xy[0],-xy[1]);
+        try{target.dispatchTouchEvent(local);directMapEvents++;}
+        finally{local.recycle();}
+        if(action==android.view.MotionEvent.ACTION_UP||action==android.view.MotionEvent.ACTION_CANCEL){
+            directMapGesture=null;Log.d("TimestampMap","Direct gesture events="+directMapEvents);
+        }
+        return true;
+    }
+
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         final int key = event.getKeyCode();
@@ -81,6 +140,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(NativeGeocoderPlugin.class);
+        registerPlugin(NativeMapInteractionPlugin.class);
         registerPlugin(MediaStorePlugin.class);
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(DeviceFeedbackPlugin.class);
@@ -140,6 +201,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onPause() {
+        cancelDirectMapGesture();
         activityResumed=false;applyCameraScreenFlag();
         shutterEnabled = false;
         heldShutterKeys.clear();
@@ -363,6 +425,7 @@ public class MainActivity extends BridgeActivity {
         }
     }
     @Override public void onDestroy(){
+        cancelDirectMapGesture();directMapId=null;
         if(binaryExport!=null)binaryExport.close();
         super.onDestroy();
     }
