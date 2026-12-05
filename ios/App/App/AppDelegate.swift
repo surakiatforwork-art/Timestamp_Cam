@@ -168,7 +168,7 @@ class TimestampFeedback: CAPPlugin,CAPBridgedPlugin {
 class TimestampMapPicker:CAPPlugin,CAPBridgedPlugin {
     let identifier="TimestampMapPicker"
     let jsName="IOSMapPicker"
-    let pluginMethods=[CAPPluginMethod(name:"pick",returnType:CAPPluginReturnPromise)]
+    let pluginMethods:[CAPPluginMethod]=[CAPPluginMethod(name:"pick",returnType:CAPPluginReturnPromise)]
     @objc func pick(_ call:CAPPluginCall){
         DispatchQueue.main.async {
             guard let host=self.bridge?.viewController,host.presentedViewController==nil else{call.reject("Map unavailable");return}
@@ -248,7 +248,7 @@ private func timestampDevices() -> [AVCaptureDevice] {
 class TimestampCameraInventory:CAPPlugin,CAPBridgedPlugin {
     let identifier="TimestampCameraInventory"
     let jsName="CameraCapabilities"
-    let pluginMethods=[CAPPluginMethod(name:"scan",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"invalidate",returnType:CAPPluginReturnPromise)]
+    let pluginMethods:[CAPPluginMethod]=[CAPPluginMethod(name:"scan",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"invalidate",returnType:CAPPluginReturnPromise)]
     @objc func invalidate(_ call:CAPPluginCall){call.resolve()}
     @objc func scan(_ call:CAPPluginCall){
         let devices=timestampDevices()
