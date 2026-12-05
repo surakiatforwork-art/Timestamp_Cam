@@ -18,7 +18,8 @@ export default function CameraCapabilitiesPanel(){
     const [picker,setPicker]=useState(false);
     const trigger=useRef<HTMLButtonElement>(null);
     const firstOption=useRef<HTMLButtonElement>(null);
-    const android=Capacitor.getPlatform()==='android';
+    const ios=Capacitor.getPlatform()==='ios';
+    const android=Capacitor.isNativePlatform();
     const native=android&&state.settings.cameraEngine==='native';
     const selected=modes.find(m=>m.value===state.settings.nativeCaptureMode)??modes[0];
     const list=inventory?[...inventory.cameras,...inventory.physical]:[];
@@ -32,17 +33,17 @@ export default function CameraCapabilitiesPanel(){
         <div className="camera-engine-summary">
             <div className="camera-setting-symbol"><ShieldCheck size={22}/></div>
             <div className="camera-setting-copy">
-                <strong>{native?'CameraX':'WebView'}</strong>
+                <strong>{native?(ios?'AVFoundation':'CameraX'):'WebView'}</strong>
                 <small>{native?'ระบบกล้องหลัก':'ระบบกล้องที่รองรับอุปกรณ์ทั่วไป'}</small>
             </div>
             <span className={'camera-engine-state'+(state.cameraStatus==='ready'?' ready':'')}>{state.cameraStatus==='ready'?'พร้อมใช้':state.cameraStatus==='starting'?'กำลังเปิด':'ไม่ได้เปิดกล้อง'}</span>
         </div>
         {android&&<>
             <div className="settings-row camera-engine-toggle">
-                <label htmlFor="camera-engine-toggle">ใช้ CameraX</label>
-                <button id="camera-engine-toggle" type="button" className={'camera-switch'+(native?' on':'')} role="switch" aria-checked={native} aria-label="ใช้ CameraX" onClick={()=>dispatch({type:'SET_SETTINGS',payload:{cameraEngine:native?'webview':'native'}})}><span/></button>
+                <label htmlFor="camera-engine-toggle">{ios?'AVFoundation':'CameraX'}</label>
+                <button id="camera-engine-toggle" type="button" className={'camera-switch'+(native?' on':'')} role="switch" aria-checked={native} aria-label={ios?"AVFoundation":"ใช้ CameraX"} onClick={()=>dispatch({type:'SET_SETTINGS',payload:{cameraEngine:native?'webview':'native'}})}><span/></button>
             </div>
-            <p className="settings-note">หาก CameraX เปิดกล้องไม่ได้ แอปจะเปลี่ยนเป็น WebView อัตโนมัติ</p>
+            <p className="settings-note">{ios?"หาก AVFoundation เปิดกล้องไม่ได้ แอปจะเปลี่ยนเป็น WebView อัตโนมัติ":"หาก CameraX เปิดกล้องไม่ได้ แอปจะเปลี่ยนเป็น WebView อัตโนมัติ"}</p>
         </>}
         {native&&<button ref={trigger} type="button" className="camera-mode-trigger" aria-haspopup="dialog" aria-expanded={picker} onClick={()=>setPicker(true)}>
             <span className="camera-setting-copy"><small>โหมดถ่ายภาพ</small><strong>{selected.title}</strong></span><ChevronRight size={18}/>
@@ -82,8 +83,8 @@ export default function CameraCapabilitiesPanel(){
                     <input id="gesture-countdown-slider" type="range" min={GESTURE_COUNTDOWN_MIN} max={GESTURE_COUNTDOWN_MAX} step={GESTURE_COUNTDOWN_STEP} value={state.settings.gestureCountdownSeconds} aria-valuetext={state.settings.gestureCountdownSeconds.toFixed(2)+' วินาที'} onChange={e=>dispatch({type:'SET_SETTINGS',payload:{gestureCountdownSeconds:normalizeGestureCountdown(Number(e.target.value))}})}/>
                     <div className="gesture-confidence-limits"><span>1.00 วิ</span><span>3.00 วิ</span></div>
                 </div>
-                <p className="settings-note">แบมือ ชูสองนิ้ว หรือชูนิ้วโป้ง ค้างไว้ {(state.settings.gestureHoldMs/1000).toFixed(2)} วินาที แล้วเริ่มนับถอยหลัง</p>
-                <p className="settings-note">ถ่ายซ้ำได้โดยกำมือค้างไว้ชั่วครู่ แล้วทำท่าถ่ายอีกครั้ง โดยไม่ต้องเอามือออกจากกล้อง</p>
+                <p className="settings-note">{ios?"แบมือค้างไว้":"แบมือ ชูสองนิ้ว หรือชูนิ้วโป้ง ค้างไว้"} {(state.settings.gestureHoldMs/1000).toFixed(2)} วินาที แล้วเริ่มนับถอยหลัง</p>
+                <p className="settings-note">{ios?"นำมือออกจากกล้องหรือหยุดแบมือก่อนถ่ายอีกครั้ง":"ถ่ายซ้ำได้โดยกำมือค้างไว้ชั่วครู่ แล้วทำท่าถ่ายอีกครั้ง โดยไม่ต้องเอามือออกจากกล้อง"}</p>
             </>}
         </>}
         <details className="camera-info-details">

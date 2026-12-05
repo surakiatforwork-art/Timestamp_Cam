@@ -1,0 +1,49 @@
+name: iOS Alpha IPA
+on:
+  push:
+    branches: [feature/ios]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build shared app
+        run: |
+          npm ci
+          npm run build
+      - name: Sync iOS
+        run: npx cap sync ios
+      - name: Build unsigned iPhoneOS app
+        run: |
+          xcodebuild -version
+          set -o pipefail
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 IPHONEOS_DEPLOYMENT_TARGET=16.0 build > ios-build.log 2>&1 || { tail -n 180 ios-build.log; exit 1; }
+          mkdir -p Payload
+          cp -R build-ios/Build/Products/Release-iphoneos/App.app Payload/
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Payload/App.app/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' Payload/App.app/Info.plist
+          file Payload/App.app/App
+          ditto -c -k --keepParent Payload Timestamp_Cam_iOS_v0.1.0_alpha_unsigned.ipa
+          unzip -t Timestamp_Cam_iOS_v0.1.0_alpha_unsigned.ipa | tail -n 1
+          shasum -a 256 Timestamp_Cam_iOS_v0.1.0_alpha_unsigned.ipa
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Timestamp-Cam-iOS-Alpha
+          path: Timestamp_Cam_iOS_v0.1.0_alpha_unsigned.ipa
+          retention-days: 7
+      - name: Build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-log
+          path: ios-build.log
+          retention-days: 3

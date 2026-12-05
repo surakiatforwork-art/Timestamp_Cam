@@ -22,7 +22,7 @@ interface NativeCameraBridge {
     addListener(event:'cameraError',listener:(event:{message:string})=>void):Promise<{remove():Promise<void>}>;
 }
 export const nativeCamera=registerPlugin<NativeCameraBridge>('NativeCamera');
-export const nativeEnabled=(settings:Settings)=>Capacitor.getPlatform()==='android'&&settings.cameraEngine==='native';
+export const nativeEnabled=(settings:Settings)=>Capacitor.isNativePlatform()&&settings.cameraEngine==='native';
 export function nativeInputs(available?:string[]):CameraInput[]{
     const cameras=currentCameraInventory()?.cameras??[];
     return cameras.filter(c=>(c.facing==='user'||c.facing==='environment')&&(!available||available.includes(c.id))).map(c=>{
@@ -30,7 +30,7 @@ export function nativeInputs(available?:string[]):CameraInput[]{
         const values=cameras.filter(m=>m.facing===c.facing&&!m.physicalIds.length).map(equivalentFocalLength).filter((x):x is number=>x!==null);
         const main=values.filter(x=>x>=20&&x<=35).sort((a,b)=>Math.abs(a-27)-Math.abs(b-27))[0]??Math.min(...values);
         const ratio=eq!==null&&!c.physicalIds.length&&Number.isFinite(main)?Math.max(.1,Math.round(eq/main*10)/10):undefined;
-        return {id:'native:'+c.id,nativeId:c.id,label:lensLabel(c),sourceLabel:'Camera2 '+c.id,facing:c.facing as CameraFacing,equivalentFocalMm:ratio===undefined?undefined:eq??undefined,opticalZoom:ratio};
+        return {id:'native:'+c.id,nativeId:c.id,label:lensLabel(c),sourceLabel:(Capacitor.getPlatform()==='ios'?'AVFoundation ':'Camera2 ')+c.id,facing:c.facing as CameraFacing,equivalentFocalMm:ratio===undefined?undefined:eq??undefined,opticalZoom:ratio};
     });
 }
 export function nativeDimensions(video:HTMLVideoElement){return {width:Number(video.dataset.nativeWidth)||0,height:Number(video.dataset.nativeHeight)||0};}

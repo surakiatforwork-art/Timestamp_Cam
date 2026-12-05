@@ -218,6 +218,13 @@ export async function getAllTrash(onProgress?: LoadProgress, signal?: AbortSigna
 }
 
 export async function addNativePhoto(record:Omit<PhotoRecord,'baseBlob'>,nativePath:string):Promise<LibraryRecord>{
+    if(Capacitor.getPlatform()==='ios'){
+        const response=await fetch(Capacitor.convertFileSrc(nativePath),{cache:'no-store'});
+        if(!response.ok)throw Error('Local capture read failed');
+        const baseBlob=await response.blob();
+        if(!baseBlob.size)throw Error('Empty capture');
+        return addPhoto({...record,baseBlob});
+    }
     if(!isAndroid)throw Error('Native photo storage unavailable');
     await initializePhotoStorage();
     const result=await storage.execute({operation:'add',record,nativePath,mime:'image/jpeg'});

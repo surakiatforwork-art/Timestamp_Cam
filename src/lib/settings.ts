@@ -37,9 +37,9 @@ export const DEFAULT_SETTINGS: Settings = {
     cameraDeviceId: null,
     cameraFacingMode: 'environment',
     cameraLensPreferences: { environment: null, user: null },
-    cameraEngine: Capacitor.getPlatform()==="android"?"native":"webview",
+    cameraEngine: Capacitor.isNativePlatform()?"native":"webview",
     nativeCaptureMode: "instant",
-    gestureRecognitionEnabled: true,
+    gestureRecognitionEnabled: Capacitor.getPlatform()!=="ios",
     gestureCountdownSeconds: GESTURE_COUNTDOWN_DEFAULT,
     gestureConfidencePercent: GESTURE_CONFIDENCE_DEFAULT,
     gestureHoldMs: GESTURE_HOLD_DEFAULT,
@@ -96,7 +96,7 @@ export function loadSettings(): Settings {
             const preferences:CameraLensPreferences={environment:valid(parsed.cameraLensPreferences?.environment),user:valid(parsed.cameraLensPreferences?.user)};
             // Migrate the previous single selection only when the per-side store does not exist.
             if(!parsed.cameraLensPreferences)preferences[facing]=valid({id:parsed.cameraDeviceId,label:''});
-            return { ...DEFAULT_SETTINGS, ...parsed, gestureHoldMs:normalizeGestureHold(parsed.gestureHoldMs), gestureConfidencePercent:Number.isFinite(parsed.gestureConfidencePercent)?Math.max(20,Math.min(90,Math.round(parsed.gestureConfidencePercent))):GESTURE_CONFIDENCE_DEFAULT, gestureCountdownSeconds:normalizeGestureCountdown(parsed.gestureCountdownSeconds), cameraDeviceId: preferences[facing]?.id??null, cameraFacingMode: facing, cameraLensPreferences:preferences, cameraEngine:Capacitor.getPlatform()!=="android"?"webview":parsed.cameraEngine==="webview"?"webview":"native", nativeCaptureMode:parsed.nativeCaptureMode==="quality"?"quality":"instant", nativeLensPreferences:{environment:valid(parsed.nativeLensPreferences?.environment),user:valid(parsed.nativeLensPreferences?.user)}, globalTimeMode: 'now', locationMode: parsed.locationMode ?? (parsed.latitude != null && parsed.longitude != null ? 'manual' : 'gps') };
+            return { ...DEFAULT_SETTINGS, ...parsed, gestureHoldMs:normalizeGestureHold(parsed.gestureHoldMs), gestureConfidencePercent:Number.isFinite(parsed.gestureConfidencePercent)?Math.max(20,Math.min(90,Math.round(parsed.gestureConfidencePercent))):GESTURE_CONFIDENCE_DEFAULT, gestureCountdownSeconds:normalizeGestureCountdown(parsed.gestureCountdownSeconds), cameraDeviceId: preferences[facing]?.id??null, cameraFacingMode: facing, cameraLensPreferences:preferences, cameraEngine:!Capacitor.isNativePlatform()?"webview":parsed.cameraEngine==="webview"?"webview":"native", nativeCaptureMode:parsed.nativeCaptureMode==="quality"?"quality":"instant", nativeLensPreferences:{environment:valid(parsed.nativeLensPreferences?.environment),user:valid(parsed.nativeLensPreferences?.user)}, globalTimeMode: 'now', locationMode: parsed.locationMode ?? (parsed.latitude != null && parsed.longitude != null ? 'manual' : 'gps') };
         }
     } catch (e) {
         console.error('Failed to load settings:', e);

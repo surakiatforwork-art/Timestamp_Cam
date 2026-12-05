@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import AppUpdatePanel from '../common/AppUpdatePanel';
 import { useBackHandler } from '../../lib/backNavigation';
 import { confirmAction } from '../common/ConfirmDialog';
@@ -236,7 +237,7 @@ export default function SettingsModal() {
                         <div className="settings-category-list">{categories.slice(4,6).map(renderCategory)}</div>
                         <div className="settings-list-label">ระบบ</div>
                         <div className="settings-category-list">{categories.slice(6).map(renderCategory)}</div>
-                        <p className="settings-version">Timestamp Cam · v1.7.1</p>
+                        <p className="settings-version">Timestamp Cam · {Capacitor.getPlatform()==="ios"?"v0.1.0 Alpha":"v1.7.1"}</p>
                     </div>}
                     {page && <div key={page} className="settings-detail">
                     {/* Time Section */}

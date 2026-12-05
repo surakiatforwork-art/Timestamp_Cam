@@ -41,9 +41,9 @@ export default function AppUpdatePanel({onBusy}:{onBusy:(busy:boolean)=>void}){
     const busy=phase==='check'||phase==='download'||phase==='install';
     return <section className="settings-section app-update-panel">
         <h3><RefreshCw className="ui-icon" aria-hidden="true"/> อัปเดตแอป</h3>
-        <div className="settings-row"><label>เวอร์ชันที่ติดตั้ง</label><strong>{release?.installed??'1.7.1'}</strong></div>
+        <div className="settings-row"><label>เวอร์ชันที่ติดตั้ง</label><strong>{release?.installed??(Capacitor.getPlatform()==='ios'?'0.1.0 Alpha':'1.7.1')}</strong></div>
         <p className="settings-note">ตรวจสอบจาก GitHub Releases เมื่อคุณต้องการเท่านั้น ไม่บังคับอัปเดต</p>
-        {!native?<p className="settings-note">รองรับการติดตั้งอัปเดตบน Android</p>:<>
+        {!native?<p className="settings-note">{Capacitor.getPlatform()==="ios"?"iOS: ติดตั้ง IPA รุ่นใหม่ผ่านเครื่องมือ Sideload":"รองรับการติดตั้งอัปเดตบน Android"}</p>:<>
             <button className="btn btn-secondary update-check" disabled={busy} onClick={()=>void run('check')}><RefreshCw className={`ui-icon ${phase==='check'?'spinning':''}`}/> {phase==='check'?'กำลังตรวจสอบ…':'ตรวจสอบเวอร์ชันล่าสุด'}</button>
             {release?.available&&<div className="update-offer">
                 <strong>เวอร์ชัน {release.version}</strong><small>{((release.size??0)/1024/1024).toFixed(1)} MB</small>

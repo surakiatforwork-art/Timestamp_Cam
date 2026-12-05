@@ -59,14 +59,14 @@ export async function reverseGeocodeDetails(
     lat: number,
     lng: number
 ): Promise<ReverseGeocodeResult | null> {
-    if (Capacitor.getPlatform() === 'android') {
+    if (Capacitor.isNativePlatform()) {
         try {
             const native = await NativeGeocoder.reverseGeocode({ latitude: lat, longitude: lng, language: 'th-TH' });
             if (native.found && native.displayName) {
                 return { displayName: native.displayName, details: native.details ?? null };
             }
         } catch (error) {
-            console.warn('Android Geocoder unavailable; using web fallback:', error);
+            console.warn('Native Geocoder unavailable; using web fallback:', error);
         }
     }
     try {
@@ -95,7 +95,7 @@ export async function reverseGeocodeDetails(
 export async function forwardGeocode(
     query: string
 ): Promise<{ lat: number; lng: number; displayName: string; details: LocationDetails | null } | null> {
-    if (Capacitor.getPlatform() === 'android') {
+    if (Capacitor.isNativePlatform()) {
         try {
             const native = await NativeGeocoder.forwardGeocode({ query: query.trim(), limit: 1, language: 'th-TH' });
             const first = native.results?.[0];
@@ -103,7 +103,7 @@ export async function forwardGeocode(
                 return { lat: first.lat, lng: first.lng, displayName: first.displayName ?? first.title ?? query, details: first.details ?? null };
             }
         } catch (error) {
-            console.warn('Android Geocoder search unavailable; using web fallback:', error);
+            console.warn('Native Geocoder search unavailable; using web fallback:', error);
         }
     }
     try {
@@ -143,7 +143,7 @@ export async function searchLocationCandidates(
     const plusCode = await resolvePlusCode(normalized, reference);
     if (plusCode) return [plusCode];
 
-    if (Capacitor.getPlatform() === 'android') {
+    if (Capacitor.isNativePlatform()) {
         try {
             const response = await NativeGeocoder.forwardGeocode({ query: normalized, limit: 6, language: 'th-TH' });
             const seen = new Set<string>();
@@ -159,7 +159,7 @@ export async function searchLocationCandidates(
             }));
             if (results.length) return results;
         } catch (error) {
-            console.warn('Android Geocoder suggestions unavailable; using web fallback:', error);
+            console.warn('Native Geocoder suggestions unavailable; using web fallback:', error);
         }
     }
     const result = await forwardGeocode(normalized);

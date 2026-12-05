@@ -118,7 +118,7 @@ export async function downloadAll(
         const memory=(navigator as Navigator & {deviceMemory?:number}).deviceMemory;
         const pixels=(p:Photo)=>Math.max(p.width*p.height,settings.outputMode==='preset'?settings.presetSize.w*settings.presetSize.h:0);
         const veryLarge=photos.some(p=>pixels(p)>16000000);
-        const renderSlots=veryLarge||(memory!==undefined&&memory<=2)?1:2;
+        const renderSlots=Capacitor.getPlatform()==="ios"||veryLarge||(memory!==undefined&&memory<=2)?1:2;
         const pendingWrites=new Set<Promise<void>>();
         let pendingBytes=0;
         const byteBudget=memory!==undefined&&memory<=2?16*1024*1024:32*1024*1024;

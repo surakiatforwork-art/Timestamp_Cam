@@ -105,7 +105,7 @@ const listeners=new Set<()=>void>();
 function publish(next:State){state=next;listeners.forEach(fn=>fn());}
 export const useCameraCapabilities=()=>useSyncExternalStore(fn=>{listeners.add(fn);return()=>{listeners.delete(fn)}},()=>state);
 export function refreshCapabilities(force=false):Promise<void>{
-    if(Capacitor.getPlatform()!=='android'){
+    if(!Capacitor.isNativePlatform()){
         if(state.status!=='unsupported')publish({status:'unsupported',inventory:null});
         return Promise.resolve();
     }
@@ -129,7 +129,7 @@ export function refreshCapabilities(force=false):Promise<void>{
     return job;
 }
 export async function invalidateCapabilities():Promise<void>{
-    if(Capacitor.getPlatform()!=='android')return;
+    if(!Capacitor.isNativePlatform())return;
     generation++;expires=0;pending=null;
     publish({status:'idle',inventory:null});
     try{await plugin.invalidate();}catch{/* scanner remains optional */}

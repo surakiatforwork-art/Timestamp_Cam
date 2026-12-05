@@ -12,7 +12,35 @@ let mapInstanceSequence = 0;
 const directMapTouch=registerPlugin<{setDirectTouch(options:{id:string;enabled:boolean}):Promise<{active:boolean}>}>('NativeMapInteraction');
 type MarkerRequest={lat:number;lng:number;title?:string|null};
 
-export default function MapModal() {
+const iosPicker=registerPlugin<{pick(options:{lat?:number;lng?:number}):Promise<{lat?:number;lng?:number;cancelled:boolean}>}>('IOSMapPicker');
+function IOSMapModal(){
+    const {state,dispatch,updatePhoto,showToast}=useApp();
+    const photo=state.photos.find(p=>p.id===state.previewPhotoId);
+    const started=useRef(false);
+    useEffect(()=>{
+        if(started.current)return;
+        started.current=true;
+        void (async()=>{
+            try{
+                const lat=photo?.locationLatitude??state.settings.latitude;
+                const lng=photo?.locationLongitude??state.settings.longitude;
+                const result=await iosPicker.pick(lat!=null&&lng!=null?{lat,lng}:{});
+                if(!result.cancelled&&result.lat!=null&&result.lng!=null){
+                    const resolved=await reverseGeocodeDetails(result.lat,result.lng);
+                    if(photo)await updatePhoto(photo.id,{locationLatitude:result.lat,locationLongitude:result.lng,locationAddress:resolved?.displayName??null,locationDetails:resolved?.details??null});
+                    else dispatch({type:'SET_SETTINGS',payload:{locationMode:'manual',latitude:result.lat,longitude:result.lng,cachedAddress:resolved?.displayName??null,locationDetails:resolved?.details??null}});
+                    showToast('Location saved','success');
+                }
+            }catch(error){console.warn('iOS map picker failed',error);showToast('Unable to open or save location','error');}
+            finally{dispatch({type:'SET_ACTIVE_MODAL',payload:photo?'preview':'settings'});}
+        })();
+    },[]);
+    return <div className="modal-backdrop"><div className="modal-content"><LoaderCircle className="ui-icon spinning"/> Apple Maps</div></div>;
+}
+export default function MapModal(){
+    return Capacitor.getPlatform()==='ios'?<IOSMapModal/>:<SharedMapModal/>;
+}
+function SharedMapModal() {
     const { state, dispatch, updatePhoto, showToast } = useApp();
     const isNativeAndroid = Capacitor.getPlatform() === 'android';
     useLayoutEffect(() => {
