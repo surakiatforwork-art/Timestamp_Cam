@@ -558,10 +558,11 @@ export default function PreviewModal() {
                 !await confirmAction({title:'Remark ยังไม่ได้บันทึก',message:'ดาวน์โหลดด้วยข้อมูลที่บันทึกไว้และย้ายภาพไปถังขยะหรือไม่?',action:'ดาวน์โหลด',kind:'warning'})) return;
             const index = state.photos.findIndex(p=>p.id===photo.id);
             const saved = await downloadOne(photo,state.settings,downloadFormat,jpegQuality,index,mode);
+            if(saved.success===false){showToast('ยกเลิกการบันทึกภาพ','info');return;}
             downloadSaved.current=saved.confirmed;
             const flew=saved.confirmed?await playDownloadFlight():false;
             if(saved.confirmed&&state.settings.autoTrashAfterDownload&&!flew)outgoing=snapshotPreview();
-            const moved = await finishDownload({success:true,confirmedIds:saved.confirmed?[photo.id]:[]},1,state.settings.autoTrashAfterDownload,trashPhotos,showToast);
+            const moved = await finishDownload({success:true,confirmedIds:saved.confirmed?[photo.id]:[],method:saved.method},1,state.settings.autoTrashAfterDownload,trashPhotos,showToast);
             if (moved) {transitioned=true;afterRemoval(outgoing);outgoing=null;}
             else if(flew){
                 // When auto-trash is off (or cleanup fails), return the same photo.
@@ -684,7 +685,7 @@ export default function PreviewModal() {
 
     function drawerMaximum(){
         const available=(viewportRef.current?.clientHeight??0)+(drawerRef.current?.clientHeight??0);
-        return Math.max(0,Math.min(360,available*.58,available-100));
+        return Math.max(0,Math.min(available*.70,available-Math.max(available*.20,document.documentElement.clientHeight*.11)));
     }
     function drawerPoints():DrawerPoint[]{
         const points:DrawerPoint[]=[{key:'closed',height:0,top:0}];

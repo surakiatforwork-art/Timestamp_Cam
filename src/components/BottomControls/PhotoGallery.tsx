@@ -300,11 +300,11 @@ export default function PhotoGallery() {
             const mode=await chooseDownloadMode({count:total,format:'jpeg',autoTrash:state.settings.autoTrashAfterDownload});
             if(!mode)return;
             dispatch({ type: 'SET_DOWNLOAD_PROGRESS', payload: { current: 0, total } });
-            let result: {success:boolean; confirmedIds:string[]};
+            let result: {success:boolean; confirmedIds:string[];method?:string};
             if (total === 1) {
                 const photo = selectedPhotos[0];
                 const saved = await downloadOne(photo, state.settings, 'jpeg', 0.92, photos.indexOf(photo),mode);
-                result = {success:true,confirmedIds:saved.confirmed?[photo.id]:[]};
+                result = {success:saved.success!==false,confirmedIds:saved.confirmed?[photo.id]:[],method:saved.method};
             } else {
                 result = await downloadAll(selectedPhotos, state.settings, 'jpeg', 0.92, (current, total) => {
                     dispatch({ type: 'SET_DOWNLOAD_PROGRESS', payload: { current, total } });

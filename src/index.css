@@ -74,19 +74,19 @@
   --border-light: #444444;
   
   /* Sizing */
-  --topbar-height: 48px;
+  --topbar-height: 3.4286rem;
   --bottom-height: auto;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 16px;
-  --radius-full: 9999px;
+  --radius-sm: 0.4286rem;
+  --radius-md: 0.7143rem;
+  --radius-lg: 1.1429rem;
+  --radius-full: 714.2143rem;
   
   /* Spacing */
-  --spacing-xs: 4px;
-  --spacing-sm: 8px;
-  --spacing-md: 12px;
-  --spacing-lg: 16px;
-  --spacing-xl: 24px;
+  --spacing-xs: 0.2857rem;
+  --spacing-sm: 0.5714rem;
+  --spacing-md: 0.8571rem;
+  --spacing-lg: 1.1429rem;
+  --spacing-xl: 1.7143rem;
   
   /* Transitions */
   --transition-fast: 150ms ease;
@@ -111,22 +111,22 @@ html, body, #root {
   background: var(--bg-primary);
   color: var(--text-primary);
   font-family: 'Noto Sans Thai', system-ui, sans-serif;
-  font-size: 14px;
+  font-size: 1rem;
   line-height: 1.4;
   touch-action: manipulation;
 }
 
 /* Scrollbar */
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 0.2857rem;
+  height: 0.2857rem;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background: var(--border);
-  border-radius: 2px;
+  border-radius: 0.1429rem;
 }
 
 /* Buttons */
@@ -151,11 +151,11 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 2.8571rem;
+  height: 2.8571rem;
   border-radius: var(--radius-md);
   background: var(--bg-tertiary);
-  font-size: 18px;
+  font-size: 1.2857rem;
 }
 
 .icon-btn:hover:not(:disabled) {
@@ -185,7 +185,7 @@ input:focus, select:focus {
 }
 
 input[type="number"] {
-  width: 80px;
+  width: 5.7143rem;
 }
 
 /* Toggle Switch */
@@ -193,8 +193,8 @@ input[type="number"] {
   position: relative;
   display: inline-flex;
   align-items: center;
-  width: 48px;
-  height: 28px;
+  width: 3.4286rem;
+  height: 2rem;
   background: var(--bg-tertiary);
   border-radius: var(--radius-full);
   cursor: pointer;
@@ -207,20 +207,20 @@ input[type="number"] {
 
 .toggle-knob {
   position: absolute;
-  left: 2px;
-  width: 24px;
-  height: 24px;
+  left: 0.1429rem;
+  width: 1.7143rem;
+  height: 1.7143rem;
   background: var(--text-primary);
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: 0.8571rem;
   transition: left var(--transition-fast);
 }
 
 .toggle.on .toggle-knob {
-  left: 22px;
+  left: 1.5714rem;
 }
 
 /* Camera Toggle Pill */
@@ -228,12 +228,12 @@ input[type="number"] {
   position: relative;
   display: flex;
   align-items: center;
-  width: 64px;
-  height: 32px;
+  width: 4.5714rem;
+  height: 2.2857rem;
   background: var(--bg-tertiary);
   border-radius: var(--radius-full);
   cursor: pointer;
-  padding: 2px;
+  padding: 0.1429rem;
 }
 
 .camera-toggle.on {
@@ -241,19 +241,19 @@ input[type="number"] {
 }
 
 .camera-toggle-knob {
-  width: 28px;
-  height: 28px;
+  width: 2rem;
+  height: 2rem;
   background: var(--text-primary);
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
+  font-size: 1rem;
   transition: transform var(--transition-fast);
 }
 
 .camera-toggle.on .camera-toggle-knob {
-  transform: translateX(32px);
+  transform: translateX(2.2857rem);
 }
 
 /* Modal backdrop */
@@ -288,7 +288,7 @@ input[type="number"] {
 @keyframes slideUp {
   from {
     opacity: 0;
-    transform: translateY(20px);
+    transform: translateY(1.4286rem);
   }
   to {
     opacity: 1;
@@ -305,7 +305,7 @@ input[type="number"] {
 }
 
 .modal-header h2 {
-  font-size: 16px;
+  font-size: 1.1429rem;
   font-weight: 700;
 }
 
@@ -328,11 +328,11 @@ input[type="number"] {
 }
 
 .settings-section h3 {
-  font-size: 13px;
+  font-size: 0.9286rem;
   font-weight: 700;
   color: var(--accent);
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.0357rem;
   margin-bottom: var(--spacing-md);
 }
 
@@ -350,7 +350,7 @@ input[type="number"] {
 }
 
 .settings-note {
-  font-size: 12px;
+  font-size: 0.8571rem;
   color: var(--text-muted);
   margin-top: var(--spacing-xs);
 }
@@ -402,7 +402,7 @@ input[type="number"] {
 
 .btn-sm {
   padding: var(--spacing-xs) var(--spacing-md);
-  font-size: 12px;
+  font-size: 0.8571rem;
 }
 
 /* Toast */
@@ -421,7 +421,7 @@ input[type="number"] {
   padding: var(--spacing-sm) var(--spacing-lg);
   border-radius: var(--radius-md);
   font-weight: 600;
-  font-size: 13px;
+  font-size: 0.9286rem;
   animation: toastIn 0.3s ease;
   white-space: nowrap;
 }
@@ -429,7 +429,7 @@ input[type="number"] {
 @keyframes toastIn {
   from {
     opacity: 0;
-    transform: translateY(-10px);
+    transform: translateY(-0.7143rem);
   }
   to {
     opacity: 1;
@@ -468,3 +468,7 @@ input[type="number"] {
 .leaflet-container {
   background: var(--bg-primary);
 }
+
+html {font-size:clamp(80%,3.59vmin,105%);-webkit-text-size-adjust:100%;text-size-adjust:100%;height:100%;height:100dvh;}
+body,#root {font-size:1rem;height:100%;min-height:0;}
+:root {--safe-left:env(safe-area-inset-left,0px);--safe-right:env(safe-area-inset-right,0px);}

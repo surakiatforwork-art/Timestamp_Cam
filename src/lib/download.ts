@@ -5,6 +5,7 @@ import { pausePreviewPrefetch } from './previewCache';
 import { log } from './logger';
 import { generateFilename } from './format';
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { isAppleMobile,presentPhotoSave } from './webPhotoSave';
 
 interface MediaStorePlugin {
     saveImage(options: { data: string; displayName: string; mimeType: string }): Promise<{ uri: string }>;
@@ -55,7 +56,7 @@ function downloadBlob(blob: Blob, filename: string): void {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 // Delay helper
@@ -75,7 +76,7 @@ export async function downloadOne(
     quality: number,
     index: number,
     mode:ExportMode
-): Promise<{ confirmed: boolean }> {
+): Promise<{ confirmed: boolean; success?:boolean; method?:string }> {
     const started=performance.now(),resume=pausePreviewPrefetch();
     try {
     const blob = await renderPhotoToBlob(photo, settings, format, quality,mode);
@@ -85,6 +86,7 @@ export async function downloadOne(
         await saveToNative(blob, filename);
         return {confirmed:true};
     } else {
+        if(isAppleMobile())return {confirmed:false,success:await presentPhotoSave([new File([blob],filename,{type:blob.type||'image/jpeg'})]),method:'share'};
         downloadBlob(blob, filename);
         // Browser anchor downloads cannot confirm that the file reached disk.
         return {confirmed:false};
@@ -162,6 +164,22 @@ export async function downloadAll(
         }finally{resume();log('Export batch '+total+' total '+Math.round(performance.now()-started)+'ms');}
     }
 
+    // iOS Photos share flow, grouped to bound memory. Do not infer that files reached Photos.
+    if(isAppleMobile()){
+        const resume=pausePreviewPrefetch();
+        try{
+            for(let start=0;start<total;start+=6){
+                const files:File[]=[];
+                for(let i=start;i<Math.min(start+6,total);i++){
+                    const blob=await renderPhotoToBlob(photos[i],settings,format,quality,mode);
+                    files.push(new File([blob],exportFilename(i,format,mode,batchTime),{type:blob.type||'image/jpeg'}));
+                    onProgress(i+1,total);
+                }
+                if(!await presentPhotoSave(files))return {method:'share',success:false,confirmedIds:[]};
+            }
+            return {method:'share',success:true,confirmedIds:[]};
+        }finally{resume();}
+    }
     // Tier 2: File System Access API
     if ('showDirectoryPicker' in window) {
         try {

@@ -1,10 +1,14 @@
 export async function finishDownload(
-    result: {success:boolean; confirmedIds:string[]},
+    result: {success:boolean; confirmedIds:string[];method?:string},
     total:number,
     autoTrash:boolean,
     trashPhotos:(ids:string[])=>Promise<number>,
     showToast:(message:string,type?:'success'|'error'|'info')=>void
 ): Promise<number> {
+    if(result.method==='share'){
+        showToast(result.success?'ส่งออกรูปภาพแล้ว · ตรวจสอบใน Photos หรือ Files':'ยกเลิกการบันทึก · รูปต้นฉบับยังอยู่','info');
+        return 0;
+    }
     let moved=0;
     if (autoTrash && result.confirmedIds.length) {
         try { moved=await trashPhotos(result.confirmedIds); }
