@@ -1646,3 +1646,10 @@ html.timestamp-native-map-open .app > :not(.native-map-mode):not(.toast-containe
 @media(prefers-reduced-motion:reduce){
     .preview-modal .preview-sheet,.preview-modal .preview-scrim {animation:none;}
 }
+
+/* Snap controls share the old 42px grip area; image and footer stay anchored. */
+.preview-settings-bar {flex:0 0 42px;height:42px;display:flex;align-items:stretch;background:var(--popup-surface);border-top:1px solid var(--border);border-radius:16px 16px 0 0;}
+.preview-sheet .preview-settings-bar .preview-settings-grip {flex:1 1 auto;min-width:0;border:0;height:41px;}
+.preview-settings-step {flex:0 0 48px;display:grid;place-items:center;color:var(--text-primary);background:transparent;border:0;}
+.preview-settings-step:disabled {opacity:.28;}
+.preview-settings-label small {color:var(--text-muted);font-size:11px;font-weight:500;}

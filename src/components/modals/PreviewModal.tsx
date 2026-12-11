@@ -10,6 +10,8 @@ import { log } from '../../lib/logger';
 import { getCurrentPosition, resolveLocationQuery, reverseGeocodeDetails } from '../../lib/geocoding';
 import type { DownloadFormat, Photo, Settings as AppSettings } from '../../types';
 import DateTimeWheelPicker from '../common/DateTimeWheelPicker';
+import { vibrateForDrawerSnap } from '../../lib/deviceFeedback';
+import { drawerSnapOrder, readDrawerSnap, resolveDrawerSnap, nearestDrawerSnap, type DrawerSnap, type DrawerPoint } from '../../lib/previewDrawerSnap';
 
 // Keep only the current photo and its two neighbours rendered at preview resolution.
 const PreviewSlide=memo(function PreviewSlide({ photo, settings, relative, group, expanded, allowRender }: {
@@ -69,8 +71,13 @@ export default function PreviewModal() {
     const covers=useRef(new globalThis.Map<string,string>());
     const drawerRef=useRef<HTMLDivElement>(null);
     const drawerMotion=useRef<Animation|null>(null);
-    const drawerPointer=useRef<{id:number;y:number;height:number;max:number;moved:boolean}|null>(null);
+    const drawerPointer=useRef<{id:number;y:number;origin:number;max:number;points:DrawerPoint[];level:DrawerSnap;moved:boolean;lastTick:number}|null>(null);
     const drawerToken=useRef(0);
+    const autoDrawerKey=useRef<string|null>(null);
+    const preferredDrawer=useRef<DrawerSnap>(readDrawerSnap());
+    const [drawerLevel,setDrawerLevel]=useState<DrawerSnap>('closed');
+    const drawerLevelRef=useRef<DrawerSnap>('closed');
+    const drawerTapDirection=useRef<1|-1>(1);
     const [settingsOpen,setSettingsOpen]=useState(false);
     const [drawerMounted,setDrawerMounted]=useState(false);
     const [entryReady,setEntryReady]=useState(false);
@@ -199,6 +206,8 @@ export default function PreviewModal() {
     const sequence=livePhoto?liveSequence:lastSequence.current;
     const position = sequence.indexOf(state.previewPhotoId ?? '');
     const busy = isDownloading || isDeleting || isLoadingGPS || isSearchingLocation || removalTransition || drawerMoving;
+    const drawerLevels=drawerSnapOrder(state.settings.showRemark,state.settings.locationEnabled);
+    const drawerIndex=Math.max(0,drawerLevels.indexOf(drawerLevel));
 
     useLayoutEffect(()=>{
         const drawer=drawerRef.current;
@@ -206,7 +215,7 @@ export default function PreviewModal() {
     },[settingsOpen,drawerMoving,collapsedGroup]);
     useEffect(()=>{
         if(!collapsedGroup)return;
-        setSettingsOpen(false);markDrawerMoving(false);
+        drawerLevelRef.current='closed';setDrawerLevel('closed');setSettingsOpen(false);markDrawerMoving(false);
     },[collapsedGroup]);
     useEffect(() => {
         setRemarkDraft(photo?.remark ?? '');
@@ -262,11 +271,30 @@ export default function PreviewModal() {
         // The safety lock survives React's normal slide rebase and a dropped animation frame.
         removalTimer.current=setTimeout(finish,duration+80);
     }, [photo?.id,expandedGroup]);
+    // Restore the user's semantic snap, not a stale pixel height. Keep the
+    // thumbnail-first opening; mounting controls does not modify photo data.
     useEffect(()=>{
-        const sheet=modalRef.current;if(!sheet)return;
-        const observer=new ResizeObserver(()=>{if(settingsOpen&&!drawerMovingRef.current)drawerHeight(drawerMaximum());});
-        observer.observe(sheet);return()=>observer.disconnect();
-    },[settingsOpen,collapsedGroup]);
+        if(!entryReady||!photo||transitioning||removalTransition||drawerMovingRef.current||navigationPending.current||closing.current)return;
+        if(collapsedGroup){autoDrawerKey.current=null;return;}
+        const key=photo.id+'|'+(expandedGroup??'');
+        if(autoDrawerKey.current===key)return;
+        if(!drawerMounted){setDrawerMounted(true);return;}
+        autoDrawerKey.current=key;
+        const target=resolveDrawerSnap(preferredDrawer.current,drawerLevels);
+        void settleDrawer(target,false,false);
+    },[entryReady,photo?.id,expandedGroup,collapsedGroup,drawerMounted,transitioning,removalTransition,drawerMoving]);
+    useEffect(()=>{
+        const sheet=modalRef.current,controls=drawerRef.current?.querySelector<HTMLElement>('.preview-controls');
+        if(!sheet||!controls)return;
+        const observer=new ResizeObserver(()=>{
+            if(drawerMovingRef.current||closing.current||!settingsOpen)return;
+            const points=drawerPoints(),level=resolveDrawerSnap(drawerLevelRef.current,points.map(p=>p.key));
+            const point=points.find(p=>p.key===level);
+            if(point){drawerHeight(Math.min(point.height,drawerMaximum()));scrollToSnap(point);}
+        });
+        observer.observe(sheet);controls.querySelectorAll('.preview-section').forEach(el=>observer.observe(el));
+        return()=>observer.disconnect();
+    },[settingsOpen,collapsedGroup,drawerMounted,state.settings.showRemark,state.settings.locationEnabled]);
     useEffect(() => () => {
         motionRef.current?.cancel(); motionRef.current = null; navigationPending.current = false;
         zoomMotion.current?.cancel(); dismissMotion.current?.cancel(); backdropMotion.current?.cancel();
@@ -281,7 +309,7 @@ export default function PreviewModal() {
         if (!photo) {closeModal();return true;}
         if(busy || actionLock.current || navigationPending.current || closing.current)return true;
         if(transformRef.current.zoom>1.001){animateTransform(1,0,0);return true;}
-        if(settingsOpen){void settleDrawer(false);return true;}
+        if(settingsOpen){void settleDrawer('closed',false,false);return true;}
         void requestClose();
         return true;
     });
@@ -658,6 +686,22 @@ export default function PreviewModal() {
         const available=(viewportRef.current?.clientHeight??0)+(drawerRef.current?.clientHeight??0);
         return Math.max(0,Math.min(360,available*.58,available-100));
     }
+    function drawerPoints():DrawerPoint[]{
+        const points:DrawerPoint[]=[{key:'closed',height:0,top:0}];
+        const controls=drawerRef.current?.querySelector<HTMLElement>('.preview-controls');
+        if(!controls)return points;
+        const origin=controls.getBoundingClientRect().top-controls.scrollTop;
+        for(const section of controls.querySelectorAll<HTMLElement>('[data-drawer-section]')){
+            const key=section.dataset.drawerSection as DrawerSnap;
+            const box=section.getBoundingClientRect(),top=box.top-origin;
+            points.push({key,height:Math.max(points[points.length-1].height+1,Math.ceil(box.bottom-origin+8)),top});
+        }
+        return points;
+    }
+    function scrollToSnap(point:DrawerPoint){
+        const controls=drawerRef.current?.querySelector<HTMLElement>('.preview-controls');
+        if(controls)controls.scrollTop=Math.max(0,Math.min(point.top,point.height-controls.clientHeight));
+    }
     function markDrawerMoving(value:boolean){
         drawerMovingRef.current=value;setDrawerMoving(value);
     }
@@ -671,50 +715,78 @@ export default function PreviewModal() {
         const height=el.getBoundingClientRect().height;
         drawerToken.current++;drawerMotion.current.cancel();drawerMotion.current=null;drawerHeight(height);
     }
-    function settleDrawer(open:boolean):Promise<void>{
+    function settleDrawer(requested:DrawerSnap,persist=true,haptic=true):Promise<void>{
         const el=drawerRef.current;
         if(!el)return Promise.resolve();
-        if(open)setDrawerMounted(true);
+        const points=drawerPoints(),level=resolveDrawerSnap(requested,points.map(p=>p.key));
+        const point=points.find(p=>p.key===level)!;
+        const open=level!=='closed';
         stopDrawerMotion();
-        const start=el.getBoundingClientRect().height,target=open?drawerMaximum():0;
-        const token=++drawerToken.current;
+        const start=el.getBoundingClientRect().height,target=Math.min(point.height,drawerMaximum());
+        const previous=drawerLevelRef.current,token=++drawerToken.current;
         markDrawerMoving(true);
         if(transformRef.current.zoom>1.001)applyTransform(1,0,0);
         const done=()=>{
             if(token!==drawerToken.current)return;
             drawerHeight(target);drawerMotion.current?.cancel();drawerMotion.current=null;
-            setSettingsOpen(open);markDrawerMoving(false);
+            scrollToSnap(point);
+            drawerLevelRef.current=level;setDrawerLevel(level);setSettingsOpen(open);markDrawerMoving(false);
+            if(persist){preferredDrawer.current=level;try{localStorage.setItem('timestamp-preview-drawer-snap-v1',level);}catch{}}
+            if(haptic&&previous!==level)vibrateForDrawerSnap();
         };
         if(reducedMotion()||Math.abs(target-start)<1){done();return Promise.resolve();}
-        const duration=Math.round(180+Math.min(140,Math.abs(target-start)*.48));
+        const duration=Math.round(160+Math.min(140,Math.abs(target-start)*.48));
         prioritizePreviewMotion(duration+60);
-        // The drawer and flex viewport share one boundary, so the fitted image
-        // grows/shrinks continuously instead of jumping after the panel settles.
         const motion=el.animate([{height:start+'px'},{height:target+'px'}],{duration,easing:'cubic-bezier(.18,.78,.20,1)',fill:'both'});
         drawerMotion.current=motion;
         return motion.finished.then(done,()=>{});
     }
+    function stepDrawer(direction:1|-1){
+        if(!drawerMounted||busy||transitioning||actionLock.current||navigationPending.current||closing.current)return;
+        const levels=drawerPoints().map(p=>p.key),index=levels.indexOf(drawerLevelRef.current);
+        const next=Math.max(0,Math.min(levels.length-1,index+direction));
+        if(next!==index)void settleDrawer(levels[next]);
+    }
+    function tapDrawer(){
+        const levels=drawerPoints().map(p=>p.key),index=levels.indexOf(drawerLevelRef.current);
+        if(index<=0)drawerTapDirection.current=1;
+        else if(index>=levels.length-1)drawerTapDirection.current=-1;
+        stepDrawer(drawerTapDirection.current);
+    }
     function drawerStart(e:React.PointerEvent<HTMLButtonElement>){
-        if(e.button!==0||isDeleting||isDownloading||isLoadingGPS||isSearchingLocation||actionLock.current||navigationPending.current||closing.current||drawerPointer.current)return;
+        if(e.button!==0||!drawerMounted||busy||transitioning||actionLock.current||navigationPending.current||closing.current||drawerPointer.current)return;
         stopDrawerMotion();
-        const max=drawerMaximum(),height=drawerRef.current?.getBoundingClientRect().height??0;
-        drawerPointer.current={id:e.pointerId,y:e.clientY,height,max,moved:false};
+        const points=drawerPoints(),max=drawerMaximum();
+        const level=resolveDrawerSnap(drawerLevelRef.current,points.map(p=>p.key));
+        const origin=points.find(p=>p.key===level)!.height;
+        drawerPointer.current={id:e.pointerId,y:e.clientY,origin,max,points,level,moved:false,lastTick:-Infinity};
         e.currentTarget.setPointerCapture(e.pointerId);
     }
     function drawerMove(e:React.PointerEvent<HTMLButtonElement>){
         const d=drawerPointer.current;if(!d||d.id!==e.pointerId)return;
         const dy=e.clientY-d.y;
-        if(Math.abs(dy)>6&&!d.moved){d.moved=true;if(dy<0)setDrawerMounted(true);markDrawerMoving(true);if(transformRef.current.zoom>1.001)applyTransform(1,0,0);}
-        if(d.moved){prioritizePreviewMotion();drawerHeight(Math.max(0,Math.min(d.max,d.height-dy)));}
+        if(Math.abs(dy)>6&&!d.moved){d.moved=true;markDrawerMoving(true);if(transformRef.current.zoom>1.001)applyTransform(1,0,0);}
+        if(!d.moved)return;
+        const height=Math.max(0,Math.min(d.points[d.points.length-1].height,d.origin-dy));
+        prioritizePreviewMotion();drawerHeight(Math.min(d.max,height));
+        const controls=drawerRef.current?.querySelector<HTMLElement>('.preview-controls');
+        if(controls)controls.scrollTop=Math.max(0,height-d.max);
+        const next=nearestDrawerSnap(d.points,height,d.level,5);
+        if(next!==d.level){
+            d.level=next;
+            const now=performance.now();
+            if(now-d.lastTick>=45){d.lastTick=now;vibrateForDrawerSnap();}
+        }
     }
     function drawerEnd(e:React.PointerEvent<HTMLButtonElement>){
         const d=drawerPointer.current;if(!d||d.id!==e.pointerId)return;
         drawerPointer.current=null;
-        const dy=e.clientY-d.y;
-        if(e.type!=='pointerup'){void settleDrawer(settingsOpen);return;}
-        if(!d.moved){void settleDrawer(!settingsOpen);return;}
-        const open=Math.abs(dy)>36?dy<0:settingsOpen;
-        void settleDrawer(open);
+        if(e.type!=='pointerup'){void settleDrawer(drawerLevelRef.current,false,false);return;}
+        if(!d.moved){tapDrawer();return;}
+        const height=Math.max(0,Math.min(d.points[d.points.length-1].height,d.origin-(e.clientY-d.y)));
+        const next=nearestDrawerSnap(d.points,height,d.level,5);
+        if(next!==d.level&&performance.now()-d.lastTick>=45)vibrateForDrawerSnap();
+        void settleDrawer(next,true,false);
     }
     async function togglePreviewGroup(open:boolean){
         const group=currentGroup;
@@ -727,7 +799,7 @@ export default function PreviewModal() {
         }
         if(transformRef.current.zoom>1.001)applyTransform(1,0,0);
         navigationPending.current=true;setTransitioning(true);
-        if(!open&&settingsOpen)await settleDrawer(false);
+        if(!open&&settingsOpen)await settleDrawer('closed',false,false);
         // Keep the viewed member as this group's cover for the current preview
         // session. This makes the same image travel continuously into the stack.
         if(!open)covers.current.set(group.groupId,photo!.id);
@@ -769,7 +841,7 @@ export default function PreviewModal() {
             if(!accepted)return;
         }
         navigationPending.current = true; setTransitioning(true);
-        if(settingsOpen&&!expandedGroup&&blocks.some(b=>blockCover(b)===id&&b.items.length>1))await settleDrawer(false);
+        if(settingsOpen&&!expandedGroup&&blocks.some(b=>blockCover(b)===id&&b.items.length>1))await settleDrawer('closed',false,false);
         // A quick flick settles sooner; buttons share the same directional transition.
         const distance = Math.abs(-delta * width - offsetRef.current);
         const duration = Math.max(140, Math.min(270, distance / Math.max(.9, Math.abs(speed)) ));
@@ -980,15 +1052,19 @@ export default function PreviewModal() {
                     <button className="btn btn-primary" disabled={busy||transitioning} onClick={()=>void togglePreviewGroup(true)}><ChevronUp size={18}/> ขยายกลุ่ม</button>
                     <small>ปัดซ้าย–ขวาเพื่อดูรูปหรือกลุ่มถัดไป</small>
                 </div>:<>
-                <button type="button" className="preview-settings-grip" aria-expanded={settingsOpen} aria-controls="preview-photo-settings" disabled={transitioning||isDownloading||isDeleting}
-                    onPointerDown={drawerStart} onPointerMove={drawerMove} onPointerUp={drawerEnd} onPointerCancel={drawerEnd} onLostPointerCapture={drawerEnd}
-                    onClick={e=>{if(e.detail===0&&!actionLock.current&&!navigationPending.current)void settleDrawer(!settingsOpen);}}>
-                    <span className="preview-settings-handle"/><span className="preview-settings-label">{settingsOpen?<ChevronDown size={17}/>:<ChevronUp size={17}/>} ตั้งค่าภาพ</span>
-                </button>
-                <div id="preview-photo-settings" className="preview-settings-drawer" data-open={settingsOpen?'true':'false'} data-moving={drawerMoving?'true':'false'} ref={drawerRef} aria-hidden={!settingsOpen}>
+                <div className="preview-settings-bar">
+                    <button type="button" className="preview-settings-step" aria-label="ลดระดับตั้งค่าภาพ" disabled={!drawerMounted||drawerIndex===0||busy||transitioning} onClick={()=>stepDrawer(-1)}><ChevronDown size={20}/></button>
+                    <button type="button" className="preview-settings-grip" aria-expanded={settingsOpen} aria-controls="preview-photo-settings" disabled={!drawerMounted||transitioning||isDownloading||isDeleting}
+                        onPointerDown={drawerStart} onPointerMove={drawerMove} onPointerUp={drawerEnd} onPointerCancel={drawerEnd} onLostPointerCapture={drawerEnd}
+                        onClick={e=>{if(e.detail===0)tapDrawer();}}>
+                        <span className="preview-settings-handle"/><span className="preview-settings-label">{drawerIndex===drawerLevels.length-1?<ChevronDown size={17}/>:<ChevronUp size={17}/>} ตั้งค่าภาพ <small>{drawerIndex}/{drawerLevels.length-1}</small></span>
+                    </button>
+                    <button type="button" className="preview-settings-step" aria-label="เพิ่มระดับตั้งค่าภาพ" disabled={!drawerMounted||drawerIndex===drawerLevels.length-1||busy||transitioning} onClick={()=>stepDrawer(1)}><ChevronUp size={20}/></button>
+                </div>
+                <div id="preview-photo-settings" className="preview-settings-drawer" data-snap={drawerLevel} data-open={settingsOpen?'true':'false'} data-moving={drawerMoving?'true':'false'} ref={drawerRef} aria-hidden={!settingsOpen}>
                 {drawerMounted&&<div className="preview-controls" style={{ pointerEvents: transitioning || busy || !settingsOpen ? 'none' : undefined }}>
                     {/* Time settings for this photo */}
-                    <div className="preview-section">
+                    <div className="preview-section" data-drawer-section="time">
                         <h4>เวลาสำหรับรูปนี้</h4>
                         <div className="preview-time-buttons">
                             <button
@@ -1006,7 +1082,7 @@ export default function PreviewModal() {
                     </div>
 
                     {state.settings.showRemark && (
-                        <div className="preview-section remark-editor">
+                        <div className="preview-section remark-editor" data-drawer-section="remark">
                             <h4>Remark สำหรับรูปนี้</h4>
                             <textarea
                                 value={remarkDraft}
@@ -1023,7 +1099,7 @@ export default function PreviewModal() {
                     )}
 
                     {state.settings.locationEnabled && (
-                        <div className="preview-section">
+                        <div className="preview-section" data-drawer-section="location">
                             <h4>ตำแหน่งสำหรับรูปนี้</h4>
                             <div className="preview-time-buttons">
                                 <button
@@ -1071,7 +1147,7 @@ export default function PreviewModal() {
                     )}
 
                     {/* Download format */}
-                    <div className="preview-section">
+                    <div className="preview-section" data-drawer-section="format">
                         <h4>รูปแบบไฟล์</h4>
                         <div className="preview-format-row">
                             <select

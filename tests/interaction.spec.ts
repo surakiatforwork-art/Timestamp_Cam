@@ -7,7 +7,6 @@ test('wheel keeps settled values on taps and micro drags; confirmation saves cur
     await page.locator('.shutter-btn').click();
     await expect(page.locator('.thumbnail')).toHaveCount(1);
     await page.locator('.thumbnail').first().click();
-    await page.locator('.preview-settings-grip').click();
     await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','true');
     const trigger = page.locator('.preview-modal .date-time-wheel-trigger');
     await trigger.click();

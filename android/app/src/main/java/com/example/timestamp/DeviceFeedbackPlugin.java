@@ -5,6 +5,7 @@ import android.os.Build;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import android.view.HapticFeedbackConstants;
 
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -25,6 +26,14 @@ public class DeviceFeedbackPlugin extends Plugin {
     public void setCameraKeepScreenOn(PluginCall call){
         getActivity().runOnUiThread(()->{
             if(getActivity() instanceof MainActivity)((MainActivity)getActivity()).setCameraKeepScreenOn(Boolean.TRUE.equals(call.getBoolean("enabled",false)));
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void drawerSnap(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            getActivity().getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             call.resolve();
         });
     }

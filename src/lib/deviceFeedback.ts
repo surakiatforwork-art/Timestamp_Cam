@@ -3,6 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 interface DeviceFeedbackPlugin {
     setShutterEnabled(options: { enabled: boolean }): Promise<void>;
     setCameraKeepScreenOn(options:{enabled:boolean}):Promise<void>;
+    drawerSnap(): Promise<void>;
     vibrate(options: { duration: number }): Promise<void>;
 }
 
@@ -18,6 +19,10 @@ export function vibrateForCapture(): void {
 
 export function vibrateForTick(): void {
     if (Capacitor.isNativePlatform()) void DeviceFeedback.vibrate({ duration: 8 }).catch(() => {});
+}
+// Android's native view haptics respect the system touch-feedback setting.
+export function vibrateForDrawerSnap(): void {
+    if(Capacitor.getPlatform()==='android')void DeviceFeedback.drawerSnap().catch(()=>{});
 }
 export function setHardwareShutter(enabled: boolean): void {
     if (Capacitor.isNativePlatform()) void DeviceFeedback.setShutterEnabled({ enabled }).catch(() => {});

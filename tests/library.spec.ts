@@ -717,7 +717,6 @@ test('back closes picker then preview and group selection in order',async({page}
     const back=()=>page.evaluate(()=>window.dispatchEvent(new Event('native-app-back')));
     await page.locator('.group-thumbnail').click();
     await page.locator('.group-members .thumbnail').first().click();
-    await page.locator('.preview-settings-grip').click();
     await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','true');
     await page.locator('.preview-modal .date-time-wheel-trigger').click();
     await expect(page.getByRole('dialog',{name:'ตั้งวันที่และเวลา'})).toBeVisible();
@@ -772,7 +771,6 @@ test('back protects unsaved remark and returns from batch confirmation without s
     await seed(page,3);
     const back=()=>page.evaluate(()=>window.dispatchEvent(new Event('native-app-back')));
     await page.locator('.thumbnail').first().click();
-    await page.locator('.preview-settings-grip').click();
     await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','true');
     await page.locator('.remark-editor textarea').fill('unsaved');
     await back();
@@ -1175,42 +1173,40 @@ test('outside removal stops before a group even after browsing into and out of e
     await expect(page.locator('.group-thumbnail')).toHaveCount(1);
 });
 
-test('image-first drawer follows drag and keeps photo actions anchored',async({page})=>{
+test('image-first drawer follows drag and keeps photo actions anchored at every snap',async({page})=>{
     await seed(page,4);
     await page.locator('[data-card-id="photo-0"]').click();
-    const sheet=page.locator('.preview-sheet'), frame=page.locator('.preview-canvas-container');
-    const handle=page.locator('.preview-settings-grip'), drawer=page.locator('.preview-settings-drawer'), actions=page.locator('.preview-actions');
-    await expect(handle).toHaveAttribute('aria-expanded','false');
-    await sheet.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{}))));
-    const full=(await frame.boundingBox())!, footer=(await actions.boundingBox())!;
-    expect(full.height).toBeGreaterThan((await sheet.boundingBox())!.height*.6);
+    const sheet=page.locator('.preview-sheet'),frame=sheet.locator('.preview-canvas-container'),handle=sheet.locator('.preview-settings-grip'),drawer=sheet.locator('.preview-settings-drawer'),actions=sheet.locator('.preview-actions');
+    const down=sheet.locator('.preview-settings-step').first(),up=sheet.locator('.preview-settings-step').last();
+    const snap=async(key:string)=>{await expect(drawer).toHaveAttribute('data-snap',key);await expect(drawer).toHaveAttribute('data-moving','false');};
+    await snap('time');
+    await expect(sheet.locator('.date-time-wheel-trigger')).toBeInViewport();
+    const footer=(await actions.boundingBox())!;
+    await down.click();await snap('closed');
+    const full=(await frame.boundingBox())!;
     expect(await drawer.evaluate(el=>(el as HTMLElement).inert)).toBe(true);
     const drag=async(dy:number)=>{
-        const b=(await handle.boundingBox())!, x=b.x+b.width/2,y=b.y+b.height/2;
-        await page.mouse.move(x,y);await page.mouse.down();
-        await page.mouse.move(x,y+dy,{steps:8});
+        const b=(await handle.boundingBox())!,x=b.x+b.width/2,y=b.y+b.height/2;
+        await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y+dy,{steps:12});
     };
-    await drag(-100);
-    const middle=(await frame.boundingBox())!;
-    expect(middle.height).toBeLessThan(full.height-60);
+    await drag(-75);
+    expect((await frame.boundingBox())!.height).toBeLessThan(full.height-40);
     expect((await actions.boundingBox())!.y).toBeCloseTo(footer.y,0);
-    await page.mouse.up();
-    await expect(handle).toHaveAttribute('aria-expanded','true');
-    const small=(await frame.boundingBox())!;
-    expect(small.height).toBeLessThan(full.height-150);
-    expect((await actions.boundingBox())!.y).toBeCloseTo(footer.y,0);
+    await page.mouse.up();await snap('time');
     expect(await drawer.evaluate(el=>(el as HTMLElement).inert)).toBe(false);
-    await page.locator('.preview-step').last().click();
-    await expect(page.locator('#preview-sheet-title')).toContainText('2 / 4');
-    await expect(handle).toHaveAttribute('aria-expanded','true');
-    await drag(100);await page.mouse.up();
-    await expect(handle).toHaveAttribute('aria-expanded','false');
+    for(const key of ['remark','location','format']){
+        await up.click();await snap(key);
+        expect((await actions.boundingBox())!.y).toBeCloseTo(footer.y,0);
+        await expect(sheet.locator('[data-drawer-section="'+key+'"] h4')).toBeInViewport();
+    }
+    await expect(up).toBeDisabled();
+    for(const key of ['location','remark','time','closed']){await down.click();await snap(key);}
+    await expect(down).toBeDisabled();
     expect((await frame.boundingBox())!.height).toBeCloseTo(full.height,0);
-    expect((await actions.boundingBox())!.y).toBeCloseTo(footer.y,0);
-    await handle.click();
-    await expect(handle).toHaveAttribute('aria-expanded','true');
-    await handle.click();
-    await expect(handle).toHaveAttribute('aria-expanded','false');
+    await handle.click();await snap('time');
+    await drag(100);await page.mouse.up();await snap('closed');
+    await up.click();await snap('time');
+    await page.locator('.preview-step').last().click();await expect(sheet.locator('#preview-sheet-title')).toContainText('2 / 4');await snap('time');
 });
 test('group collapse keeps the viewed member as preview cover and settings stay tucked',async({page})=>{
     await seed(page,5);
@@ -1225,7 +1221,6 @@ test('group collapse keeps the viewed member as preview cover and settings stay 
     const active=page.locator('.preview-slide[data-relative="0"] canvas');
     await expect(active).toBeVisible();
     await active.evaluate(el=>el.setAttribute('data-cover-test','same'));
-    await page.locator('.preview-settings-grip').click();
     await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','true');
     await page.locator('.preview-group-collapse').click();
     await expect(page.locator('.preview-group-summary')).toBeVisible();
@@ -1233,11 +1228,11 @@ test('group collapse keeps the viewed member as preview cover and settings stay 
     await page.locator('.preview-group-summary button').click();
     await expect(page.locator('#preview-sheet-title')).toContainText('2 / 3');
     await expect(active).toHaveAttribute('data-cover-test','same');
-    await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','false');
+    await expect(page.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','true');
 });
 
 
-test('preview opening renders thumbnail first, defers sharp canvas and hidden drawer',async({page})=>{
+test('preview opening renders thumbnail first, defers sharp canvas and automatically reveals time controls',async({page})=>{
     await seed(page,4);
     // Programmatic click plus MutationObserver lets us inspect the first
     // committed frame without Playwright waiting for the sheet to settle.
@@ -1259,12 +1254,84 @@ test('preview opening renders thumbnail first, defers sharp canvas and hidden dr
     await expect(sheet).toHaveAttribute('data-entry-ready','true');
     await expect(sheet.locator('.active-preview-canvas')).toBeVisible();
     await expect(sheet.locator('.preview-slide')).toHaveCount(3);
-    await expect(sheet.locator('.preview-controls')).toHaveCount(0);
-    await sheet.locator('.preview-settings-grip').click();
+    await expect(sheet.locator('.preview-settings-grip')).toHaveAttribute('aria-expanded','true');
     await expect(sheet.locator('.preview-controls')).toBeVisible();
     await expect(sheet.locator('.date-time-wheel-trigger')).toBeVisible();
-    await sheet.locator('.preview-settings-grip').click();
+    await sheet.locator('.preview-settings-step').first().click();
+    await expect(sheet.locator('.preview-settings-drawer')).toHaveAttribute('data-snap','closed');
     await sheet.locator('.modal-header .icon-btn').click();
     await expect(sheet).toHaveCount(0);
     await expect(page.locator('.thumbnail')).toHaveCount(4);
+});
+
+
+test('preview defaults to time controls for each photo without changing original data', async ({page})=>{
+    await seed(page,3);
+    const snapshot=()=>page.evaluate(()=>new Promise<unknown[]>((resolve,reject)=>{
+        const open=indexedDB.open('timestamp-photos');
+        open.onsuccess=()=>{
+            const db=open.result, req=db.transaction('photos').objectStore('photos').getAll();
+            req.onsuccess=()=>{resolve(req.result.map(p=>({id:p.id,createdAtISO:p.createdAtISO,timeMode:p.timeMode,timeValueISO:p.timeValueISO,remark:p.remark})));db.close();};
+            req.onerror=()=>reject(req.error);
+        };
+        open.onerror=()=>reject(open.error);
+    }));
+    const before=await snapshot();
+    const sheet=page.locator('.preview-sheet'), handle=sheet.locator('.preview-settings-grip'),drawer=sheet.locator('.preview-settings-drawer'),trigger=sheet.locator('.date-time-wheel-trigger');
+    await page.locator('[data-card-id="photo-0"]').click();
+    await expect(handle).toHaveAttribute('aria-expanded','true');
+    await expect(trigger).toBeInViewport();
+    const box=(await drawer.boundingBox())!, time=(await trigger.boundingBox())!;
+    expect(time.y+time.height).toBeLessThanOrEqual(box.y+box.height+1);
+    await expect(sheet.locator('.preview-actions .btn-primary')).toBeEnabled();
+    await sheet.locator('.preview-settings-step').first().click();
+    await expect(handle).toHaveAttribute('aria-expanded','false');
+    await sheet.locator('.preview-step').last().click();
+    await expect(sheet.locator('#preview-sheet-title')).toContainText('2 / 3');
+    await expect(handle).toHaveAttribute('aria-expanded','false');
+    await sheet.locator('.preview-settings-step').last().click();
+    await expect(drawer).toHaveAttribute('data-snap','time');
+    await expect(trigger).toBeInViewport();
+    await sheet.locator('.modal-header .icon-btn').click();
+    await expect(sheet).toHaveCount(0);
+    await page.locator('[data-card-id="photo-2"]').click();
+    await expect(handle).toHaveAttribute('aria-expanded','true');
+    await expect(trigger).toBeInViewport();
+    await sheet.locator('.modal-header .icon-btn').click();
+    await expect(sheet).toHaveCount(0);
+    expect(await snapshot()).toEqual(before);
+    await expect(page.locator('.thumbnail')).toHaveCount(3);
+});
+
+
+test('semantic snap persists across photo close, app reload and hidden optional config',async({page})=>{
+    await seed(page,3);
+    const sheet=page.locator('.preview-sheet'),drawer=sheet.locator('.preview-settings-drawer'),up=sheet.locator('.preview-settings-step').last(),down=sheet.locator('.preview-settings-step').first();
+    const open=async(id:string)=>{await page.locator('[data-card-id="'+id+'"]').click();};
+    const snap=async(key:string)=>{await expect(drawer).toHaveAttribute('data-snap',key);await expect(drawer).toHaveAttribute('data-moving','false');};
+    const close=async()=>{await sheet.locator('.modal-header .icon-btn').click();await expect(sheet).toHaveCount(0);};
+    const pref=()=>page.evaluate(()=>localStorage.getItem('timestamp-preview-drawer-snap-v1'));
+    await open('photo-0');await snap('time');
+    await up.click();await snap('remark');
+    expect(await pref()).toBe('remark');
+    await close();await open('photo-1');await snap('remark');
+    await close();await page.reload();await open('photo-2');await snap('remark');
+    await up.click();await snap('location');await close();
+    await page.evaluate(()=>{const s=JSON.parse(localStorage.getItem('timestamp-settings')??'{}');localStorage.setItem('timestamp-settings',JSON.stringify({...s,locationEnabled:false}));});
+    await page.reload();await open('photo-0');await snap('remark');
+    expect(await drawer.locator('[data-drawer-section="location"]').count()).toBe(0);
+    expect(await pref()).toBe('location');
+    await up.click();await snap('format');await close();
+    await page.reload();await open('photo-1');await snap('format');await down.click();await snap('remark');await down.click();await snap('time');await down.click();await snap('closed');await close();
+    await page.reload();await open('photo-2');await snap('closed');
+});
+
+test('snap selection uses all levels and hysteresis',async({page})=>{
+    await page.goto('/');
+    const result=await page.evaluate(async()=>{
+        const {nearestDrawerSnap,drawerSnapOrder,resolveDrawerSnap}=await import('/src/lib/previewDrawerSnap.ts');
+        const points=drawerSnapOrder(true,true).map((key,i)=>({key,height:i*100,top:i*80}));
+        return {order:points.map(p=>p.key),disabled:drawerSnapOrder(false,false),fallback:resolveDrawerSnap('location',drawerSnapOrder(true,false)),near:nearestDrawerSnap(points,152,'time',5),past:nearestDrawerSnap(points,156,'time',5),reverse:nearestDrawerSnap(points,145,'remark',5),last:nearestDrawerSnap(points,399,'closed',5)};
+    });
+    expect(result).toEqual({order:['closed','time','remark','location','format'],disabled:['closed','time','format'],fallback:'remark',near:'time',past:'remark',reverse:'time',last:'format'});
 });
