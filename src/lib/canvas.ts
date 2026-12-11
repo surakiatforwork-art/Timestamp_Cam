@@ -283,12 +283,18 @@ export function calculateCaptureCrop(videoW:number,videoH:number,vfW:number,vfH:
         outW:Math.max(1,Math.round(sw)),outH:Math.max(1,Math.round(sh))};
 }
 
-export function getLiveOutputGeometry(vfW:number,vfH:number,settings:Settings) {
+export function getLiveOutputGeometry(vfW:number,vfH:number,settings:Settings,adaptivePreset=false) {
     const ratio=settings.outputMode==='preset'?settings.presetSize.w/settings.presetSize.h:vfW/vfH;
     const w=Math.min(vfW,vfH*ratio),h=w/ratio;
     const output={x:(vfW-w)/2,y:(vfH-h)/2,w,h};
     // Cover retains the full capture preview and shows the exact export crop.
     // Contain displays the entire exported frame, including its black letterbox.
+    if(adaptivePreset && settings.outputMode==='preset'){
+        // Preserve contain as an uncropped 3:4 camera composition inside the preset.
+        const sourceRatio=settings.fitMode==='contain'?3/4:ratio;
+        const sw=Math.min(w,h*sourceRatio),sh=sw/sourceRatio;
+        return {output,source:{x:(vfW-sw)/2,y:(vfH-sh)/2,w:sw,h:sh}};
+    }
     const factor=settings.outputMode==='preset'&&settings.fitMode==='contain'?Math.min(w/vfW,h/vfH):1;
     const source={x:(vfW-vfW*factor)/2,y:(vfH-vfH*factor)/2,w:vfW*factor,h:vfH*factor};
     return {output,source};

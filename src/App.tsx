@@ -1,5 +1,6 @@
 import './App.css';
-import { useEffect } from 'react';
+import { useEffect, type CSSProperties } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { useLocationTracker } from './lib/liveLocation';
 import { setCameraKeepScreenOn } from './lib/deviceFeedback';
 import { handleBack, useBackHandler } from './lib/backNavigation';
@@ -66,8 +67,10 @@ function App() {
         );
     }
 
+    const adaptivePreset = !Capacitor.isNativePlatform() && state.settings.outputMode === 'preset';
+    const ratio = state.settings.presetSize.w / state.settings.presetSize.h;
     return (
-        <div className="app">
+        <div className={adaptivePreset ? 'app web-preset-layout' : 'app'} style={adaptivePreset ? {'--capture-ratio': ratio} as CSSProperties : undefined}>
             <Topbar />
             <Stage />
             <BottomControls />

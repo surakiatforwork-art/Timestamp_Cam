@@ -1,7 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { nativeCamera,nativeDimensions,nativeEnabled,takeNativeJpeg } from '../lib/nativeCamera';
-import { calculateCaptureCrop, captureFromVideo, processImportedImage } from '../lib/canvas';
+import { calculateCaptureCrop, captureFromVideo, processImportedImage, getLiveOutputGeometry } from '../lib/canvas';
+import { Capacitor } from '@capacitor/core';
 import { generateId } from '../lib/format';
 import { snapshotLiveLocation } from '../lib/liveLocation';
 import { log } from '../lib/logger';
@@ -41,7 +42,10 @@ export function useCapture() {
             const isFrontCamera = state.facingMode === 'user';
 
             try {
-                const reference=calculateCaptureCrop(dims.width,dims.height,actualVfW,actualVfH,1);
+                const adaptivePreset=!Capacitor.isNativePlatform()&&state.settings.outputMode==='preset';
+                const geometry=adaptivePreset?getLiveOutputGeometry(actualVfW,actualVfH,state.settings,true).source:null;
+                const captureW=geometry?.w??actualVfW,captureH=geometry?.h??actualVfH;
+                const reference=calculateCaptureCrop(dims.width,dims.height,captureW,captureH,1);
                 let nativePath:string|undefined;
                 let width:number,height:number,baseBlob:Blob|undefined;
                 if(native){
@@ -50,7 +54,7 @@ export function useCapture() {
                     if(captured.sensorOffsetMs!==undefined)log('Sensor frame offset: '+captured.sensorOffsetMs.toFixed(1)+'ms');
                     nativePath=captured.path;width=captured.width;height=captured.height;
                 }else{
-                    const captured=captureFromVideo(video,actualVfW,actualVfH,isFrontCamera,Number(video.dataset.captureZoom??1));
+                    const captured=captureFromVideo(video,captureW,captureH,isFrontCamera,Number(video.dataset.captureZoom??1));
                     width=captured.width;height=captured.height;baseBlob=await captured.blob;
                 }
                 window.dispatchEvent(new Event("timestamp-capture-saving"));

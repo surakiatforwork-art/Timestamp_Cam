@@ -1679,3 +1679,30 @@ html.timestamp-native-map-open .app > :not(.native-map-mode):not(.toast-containe
 .web-photo-save-images img{display:block;width:100%;max-height:38dvh;object-fit:contain;background:#111;border-radius:.6rem;-webkit-touch-callout:default;user-select:auto;}
 .web-photo-save .btn{display:block;width:100%;min-height:3rem;margin-top:.45rem;}
 .web-photo-save-fallback{box-shadow:0 0 0 100vmax #0009;}
+
+/* Web preset: the visible export frame owns the layout, not a guide inside 3:4. */
+.web-preset-layout > .stage {
+    width:100%;
+    height:auto;
+    aspect-ratio:var(--capture-ratio);
+    flex:0 1 auto;
+    min-height:0;
+    background:var(--bg-secondary);
+}
+.web-preset-layout > .topbar {flex:1 0 auto;}
+.web-preset-layout > .bottom-controls {
+    flex:2 0 auto;
+    display:flex;
+    flex-direction:column;
+    justify-content:space-between;
+}
+.web-preset-layout .viewfinder {
+    width:min(100cqw,calc(100cqh * var(--capture-ratio)));
+    height:min(100cqh,calc(100cqw / var(--capture-ratio)));
+    aspect-ratio:var(--capture-ratio);
+}
+.web-preset-layout .live-overlay-output.preset-cover,
+.web-preset-layout .live-overlay-output.preset-contain {
+    outline:none;
+    box-shadow:none;
+}

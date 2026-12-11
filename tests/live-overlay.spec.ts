@@ -49,7 +49,9 @@ test('legacy custom time is migrated to now; preset contain preserves boundary',
     await expect.poll(()=>page.evaluate(()=>(window as any).liveCalls.some((t:string)=>t.includes('Preset check')))).toBe(true);
     const a=(await overlay.boundingBox())!,b=(await source.boundingBox())!,c=(await vf.boundingBox())!;
     expect(a.width/a.height).toBeCloseTo(1920/1080,1);
-    expect(b.width/b.height).toBeCloseTo(c.width/c.height,1);
+    expect(b.width/b.height).toBeCloseTo(3/4,1);
+    expect(a.width).toBeCloseTo(c.width,0);
+    expect(a.height).toBeCloseTo(c.height,0);
     expect(b.width).toBeLessThanOrEqual(a.width+1);
     expect(b.height).toBeLessThanOrEqual(a.height+1);
     expect(Math.min(Math.abs(b.width-a.width),Math.abs(b.height-a.height))).toBeLessThan(1);

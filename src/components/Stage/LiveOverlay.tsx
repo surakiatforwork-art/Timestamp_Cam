@@ -1,4 +1,5 @@
 import { nativeDimensions } from '../../lib/nativeCamera';
+import { Capacitor } from '@capacitor/core';
 import { memo, useLayoutEffect, useRef, type RefObject } from 'react';
 import { calculateCaptureCrop, drawOverlayLayer, ensureOverlayFontReady, getLiveOutputGeometry, getPhotoOverlay, overlayFontSize } from '../../lib/canvas';
 import type { Settings } from '../../types';
@@ -31,7 +32,7 @@ export default memo(function LiveOverlay({videoRef,frameRef,settings,active}:Pro
             if(stopped)return;
             const rect=frame.getBoundingClientRect(),fw=rect.width,fh=rect.height;
             if(!fw||!fh)return;
-            const geometry=getLiveOutputGeometry(fw,fh,settings);
+            const geometry=getLiveOutputGeometry(fw,fh,settings,!Capacitor.isNativePlatform());
             layout(output,geometry.output);layout(source,geometry.source);
             const native=nativeDimensions(video);const width=native.width||video.videoWidth,height=native.height||video.videoHeight;
             if(!visible()||!fontsReady||!width||!height)return;
