@@ -4,7 +4,7 @@ import { Geolocation, type Position } from '@capacitor/geolocation';
 import { reverseGeocodeDetails } from './geocoding';
 import type { Settings, LocationDetails } from '../types';
 
-type Fix={lat:number|null;lng:number|null;address:string|null;details:LocationDetails|null;status:'waiting'|'ready'|'unavailable'};
+type Fix={lat:number|null;lng:number|null;address:string|null;details:LocationDetails|null;status:'waiting'|'ready'|'unavailable'|'denied'};
 const empty:Fix={lat:null,lng:null,address:null,details:null,status:'waiting'};
 let current:Fix=empty;
 let fixTimestamp=0;
@@ -31,6 +31,7 @@ export function useLocationTracker(settings:Settings){
         let lastQuery=0,anchor:{lat:number;lng:number}|null=null,lookupBusy=false;
         let retry:ReturnType<typeof setTimeout>|undefined;
         let lastFixAt=0,expiry:ReturnType<typeof setTimeout>|undefined;
+        let permissionStatus:PermissionStatus|undefined, webDenied=false;
         const stop=(clear=true)=>{
             generation++;clearTimeout(retry);clearTimeout(expiry);lookupBusy=false;
             if(clear){lastFixAt=0;fixTimestamp=0;anchor=null;lastQuery=0;}
@@ -70,7 +71,7 @@ export function useLocationTracker(settings:Settings){
             lookup(token);
         };
         const fail=(token:number)=>{if(!disposed&&token===generation&&!document.hidden&&current.status!=='ready')publish({...empty,status:'unavailable'});};
-        const start=async()=>{
+        const start=async(explicit=false)=>{
             stop(false);if(disposed||document.hidden)return;
             const token=generation;
             if(Date.now()-fixTimestamp>60000){anchor=null;fixTimestamp=0;publish(empty);}
@@ -84,18 +85,47 @@ export function useLocationTracker(settings:Settings){
                     if(disposed||token!==generation)void Geolocation.clearWatch({id}).catch(()=>{});else watchId=id;
                 }else{
                     if(!navigator.geolocation){fail(token);return;}
-                    const permission=await navigator.permissions.query({name:'geolocation'});
-                    if(disposed||token!==generation)return;
-                    if(permission.state!=='granted'){fixTimestamp=0;publish({...empty,status:'unavailable'});return;}
-                    webId=navigator.geolocation.watchPosition(pos=>receive(pos,token),()=>fail(token),{enableHighAccuracy:true,timeout:15000,maximumAge:5000});
+                    // A permission query is only a hint, not a permission request.
+                    // watchPosition is itself the browser permission request for prompt/unknown.
+                    // An explicit click reaches the browser API without an async permission check.
+                    if(!explicit){
+                        let status:PermissionStatus|undefined;
+                        try{status=await navigator.permissions?.query({name:'geolocation'});}catch{}
+                        if(disposed||token!==generation||document.hidden)return;
+                        permissionStatus?.removeEventListener?.('change',permissionChanged);
+                        permissionStatus=status;
+                        permissionStatus?.addEventListener?.('change',permissionChanged);
+                        if(status?.state==='denied'||(!status&&webDenied)){
+                            webDenied=true;fixTimestamp=0;publish({...empty,status:'denied'});return;
+                        }
+                        if(status?.state==='granted')webDenied=false;
+                    }
+                    if(disposed||token!==generation||document.hidden)return;
+                    webDenied=false;
+                    if(current.status!=='ready')publish(empty);
+                    webId=navigator.geolocation.watchPosition(pos=>receive(pos,token),err=>{
+                        if(disposed||token!==generation)return;
+                        if(err.code===1){
+                            webDenied=true;stop(false);fixTimestamp=0;anchor=null;publish({...empty,status:'denied'});
+                        }else fail(token);
+                    },{enableHighAccuracy:true,timeout:15000,maximumAge:5000});
                 }
             }catch{fail(token);}
         };
+        const permissionChanged=()=>{
+            if(disposed)return;
+            if(permissionStatus?.state==='denied'){
+                webDenied=true;stop(false);fixTimestamp=0;anchor=null;publish({...empty,status:'denied'});
+            }else if(permissionStatus?.state==='granted'&&webDenied){
+                webDenied=false;if(!document.hidden)void start();
+            }
+        };
         const visibility=()=>{if(document.hidden)stop(false);else void start();};
-        const refresh=()=>{if(!document.hidden)void start();};
-        void start();
+        const refresh=()=>{if(!document.hidden)void start(true);};
+        // Defer first startup so React StrictMode's discarded mount cannot request twice.
+        queueMicrotask(()=>{if(!disposed)void start();});
         document.addEventListener('visibilitychange',visibility);
         window.addEventListener('timestamp-location-refresh',refresh);
-        return ()=>{disposed=true;stop();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('timestamp-location-refresh',refresh);};
+        return ()=>{disposed=true;permissionStatus?.removeEventListener?.('change',permissionChanged);stop();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('timestamp-location-refresh',refresh);};
     },[settings.locationEnabled,settings.locationMode,needsAddress]);
 }

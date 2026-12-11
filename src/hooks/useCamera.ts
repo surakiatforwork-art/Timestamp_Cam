@@ -4,6 +4,7 @@ import { useRef, useEffect, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
 import { log } from '../lib/logger';
 import { Camera } from '@capacitor/camera';
+import { Capacitor } from '@capacitor/core';
 import { cameraFacing, listCameraInputs, resolveRememberedCamera } from '../lib/cameraInputs';
 import { invalidateCapabilities, refreshCapabilities, currentCameraInventory, enrichCameraInputs, widestInput } from '../lib/cameraCapabilities';
 
@@ -50,6 +51,8 @@ export function useCamera(controller = false) {
 
     // Request camera permission using Capacitor
     const requestCameraPermission = useCallback(async (): Promise<boolean> => {
+        // Browser getUserMedia requests camera permission directly. No Capacitor web permission shim.
+        if(!Capacitor.isNativePlatform())return true;
         try {
             const status = await Camera.checkPermissions();
 

@@ -4,7 +4,7 @@ import { ArrowDown, ArrowDownLeft, ArrowDownRight, ArrowLeft, ArrowRight, ArrowU
 import { useState, useEffect, useRef, useLayoutEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { PRESET_SIZES, resetSettings } from '../../lib/settings';
-import { requestLocationPermission, reverseGeocodeDetails, forwardGeocode } from '../../lib/geocoding';
+import { reverseGeocodeDetails, forwardGeocode } from '../../lib/geocoding';
 import { getLogs, clearLogs, copyLogs, subscribeToLogs } from '../../lib/logger';
 import type { OverlayTextAlignment, PresetSize, TimestampFormat } from '../../types';
 import { useLiveLocation } from '../../lib/liveLocation';
@@ -114,10 +114,10 @@ export default function SettingsModal() {
         setIsLoadingGPS(true);
         setLocStatus('กำลังหาตำแหน่ง GPS...');
         try {
-            if(!await requestLocationPermission())throw new Error('ไม่ได้รับอนุญาตตำแหน่ง');
-            dispatch({type:'SET_SETTINGS',payload:{locationMode:'gps'}});
-            window.dispatchEvent(new Event('timestamp-location-refresh'));
-            setLocStatus('');showToast('เปิด GPS แบบ Real-time แล้ว','success');
+            // The foreground watcher owns permission and GPS startup. No duplicate one-shot request.
+            if(settings.locationMode==='gps')window.dispatchEvent(new Event('timestamp-location-refresh'));
+            else dispatch({type:'SET_SETTINGS',payload:{locationMode:'gps'}});
+            setLocStatus('');
         } catch (e) {
             setLocStatus(`ไม่สามารถหาตำแหน่ง: ${(e as Error).message}`);
             showToast('หาตำแหน่ง GPS ไม่ได้', 'error');
@@ -570,7 +570,7 @@ export default function SettingsModal() {
                                     </button>
                                 </div>
 
-                                {settings.locationMode==='gps' && <p className="settings-note">{live.status==='ready' ? `GPS สด: ${live.lat?.toFixed(6)}, ${live.lng?.toFixed(6)}` : live.status==='waiting' ? 'กำลังหาตำแหน่ง GPS…' : 'GPS ไม่พร้อม กด GPS Real-time เพื่ออนุญาตหรือลองใหม่'}</p>}
+                                {settings.locationMode==='gps' && <p className="settings-note">{live.status==='ready' ? `GPS สด: ${live.lat?.toFixed(6)}, ${live.lng?.toFixed(6)}` : live.status==='waiting' ? 'กำลังหาตำแหน่ง GPS…' : live.status==='denied' ? 'ยังไม่ได้รับสิทธิ์ตำแหน่ง เปิดสิทธิ์ Location ในการตั้งค่าเว็บไซต์ของเบราว์เซอร์ แล้วกด GPS Real-time อีกครั้ง' : 'GPS ไม่พร้อม กด GPS Real-time เพื่อลองใหม่'}</p>}
                                 <div className="settings-row">
                                     <label>Lat</label>
                                     <input

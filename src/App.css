@@ -1653,3 +1653,5 @@ html.timestamp-native-map-open .app > :not(.native-map-mode):not(.toast-containe
 .preview-settings-step {flex:0 0 48px;display:grid;place-items:center;color:var(--text-primary);background:transparent;border:0;}
 .preview-settings-step:disabled {opacity:.28;}
 .preview-settings-label small {color:var(--text-muted);font-size:11px;font-weight:500;}
+
+.gps-retry{text-align:left;color:var(--warning);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;text-decoration:underline;text-underline-offset:3px;}

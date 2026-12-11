@@ -51,7 +51,7 @@ export default function BottomControls() {
     const live=useLiveLocation();
     const fix=resolveActiveLocation(settings,live);
     const locationSummary=settings.locationEnabled&&settings.locationMode==='gps'&&fix.status!=='ready'
-        ? (fix.status==='waiting'?'กำลังหาตำแหน่ง GPS…':'GPS ไม่พร้อม · ตรวจสอบสิทธิ์')
+        ? (fix.status==='waiting'?'กำลังหาตำแหน่ง GPS…':fix.status==='denied'?'GPS ถูกปฏิเสธ · กดเพื่อลองใหม่':'GPS ไม่พร้อม · กดเพื่อลองใหม่')
         : formatLocationSummary(settings.locationEnabled,fix.lat,fix.lng,fix.address);
 
     useEffect(() => {
@@ -79,7 +79,9 @@ export default function BottomControls() {
 
                 <div className="meta-row">
                     <span className="meta-label">ตำแหน่ง</span>
-                    <span className="meta-value">{locationSummary}</span>
+                    {settings.locationEnabled&&settings.locationMode==='gps'&&(fix.status==='denied'||fix.status==='unavailable')?
+                        <button type="button" className="meta-value gps-retry" aria-label="ขอสิทธิ์ตำแหน่งอีกครั้ง" onClick={()=>window.dispatchEvent(new Event('timestamp-location-refresh'))}>{locationSummary}</button>:
+                        <span className="meta-value">{locationSummary}</span>}
                     <span className="meta-pill">{photos.length} รูป</span>
                 </div>
             </div>
