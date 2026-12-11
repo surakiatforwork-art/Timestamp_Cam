@@ -85,7 +85,7 @@ type Action =
 
 // Initial state
 const initialState: AppState = {
-    cameraOn: true,
+    cameraOn: (()=>{try{return localStorage.getItem('timestamp-cvs-camera-enabled')!=='false';}catch{return true;}})(),
     facingMode: 'environment',
     cameraDevices: [],
     activeCameraId: null,
@@ -140,6 +140,7 @@ function appReducer(state: AppState, action: Action): AppState {
         case 'DELETE_PHOTOS':
             { const ids=new Set(action.payload);return {...state,photos:state.photos.filter(photo=>!ids.has(photo.id))}; }
         case 'SET_CAMERA_ON':
+            try{localStorage.setItem('timestamp-cvs-camera-enabled',String(action.payload));}catch{}
             return { ...state, cameraOn: action.payload };
         case 'SET_CAMERA_SELECTION': {
             const {id,facing,label}=action.payload;

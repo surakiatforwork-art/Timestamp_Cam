@@ -1,4 +1,3 @@
-import AppUpdatePanel from '../common/AppUpdatePanel';
 import { useBackHandler } from '../../lib/backNavigation';
 import { confirmAction } from '../common/ConfirmDialog';
 import { ArrowDown, ArrowDownLeft, ArrowDownRight, ArrowLeft, ArrowRight, ArrowUp, ArrowUpLeft, ArrowUpRight, ChevronRight, CircleDot, Check, ClipboardList, Clock, Download, FileText, Frame, LoaderCircle, LocateFixed, Map, MapPin, NotebookPen, RefreshCw, Ruler, Search, Settings, Tag, Trash2, TriangleAlert, X } from 'lucide-react';
@@ -73,7 +72,7 @@ export default function SettingsModal() {
     const [isLoadingGPS, setIsLoadingGPS] = useState(false);
     const [isSearching, setIsSearching] = useState(false);
     const [deleting,setDeleting]=useState(false);
-    const [updateBusy,setUpdateBusy]=useState(false);
+    const updateBusy=false;
     const close=()=>{if(!isLoadingGPS && !isSearching && !deleting && !updateBusy)closeModal();};
     const busy=isLoadingGPS || isSearching || deleting || updateBusy;
     const back=()=>{if(busy)return;if(page)setPage(null);else close();};
@@ -702,7 +701,7 @@ export default function SettingsModal() {
                     )}
 
                     {page==='system' && <CameraCapabilitiesPanel/>}
-                    {page==='system' && <AppUpdatePanel onBusy={setUpdateBusy}/>}
+                    {page==='system' && <section className="settings-section"><h3>Timestamp Web · v1.7.2</h3><p className="settings-note">อัปเดตผ่าน CVS เมื่อเปิดเว็บใหม่ ไม่ต้องติดตั้ง APK</p></section>}
                     {/* Log Section */}
                     {page==='system' && (
                     <div id="settings-log" className="settings-section">

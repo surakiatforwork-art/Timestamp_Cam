@@ -73,11 +73,15 @@ export default function OverlayFontPicker({ value, weight, onChange }: Props) {
                 <option value="noto-thai-ui">Noto Sans Thai UI</option>
                 <option value="noto-thai-looped-ui">Noto Sans Thai Looped UI</option>
                 <option value="system-sans">ใช้ฟอนต์ตามระบบ</option>
+                <option value="arialmt">ArialMT (iPhone)</option>
+                <option value="legacy-serif">Serif</option>
+                <option value="legacy-monospace">Monospace</option>
                 {missing && <option value={value}>ฟอนต์ที่เลือกไว้</option>}
                 {fonts.some(f=>f.source==='system') && <optgroup label="ฟอนต์จากระบบ Android">{options('system')}</optgroup>}
                 {fonts.some(f=>f.source==='imported') && <optgroup label="ฟอนต์ที่นำเข้า">{options('imported')}</optgroup>}
             </select>
         </div>
+        {value==="arialmt" && <p className="settings-note">ใช้ ArialMT จากเครื่องเมื่อเบราว์เซอร์รองรับ หากไม่มีจะใช้ Arial หรือฟอนต์สำรอง</p>}
         {android && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void importFont()}>เลือกไฟล์ฟอนต์ TTF / OTF</button>}
         {listing && <p className="settings-note">กำลังอ่านรายการฟอนต์ในเครื่อง…</p>}
         {busy && <p className="settings-note" role="status">กำลังโหลดฟอนต์…</p>}

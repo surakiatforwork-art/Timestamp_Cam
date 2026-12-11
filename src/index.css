@@ -46,6 +46,8 @@
   font-display: block;
 }
 
+@font-face {font-family:"Timestamp ArialMT";src:local("ArialMT"),local("Arial");font-weight:400;font-style:normal;font-display:swap;}
+@font-face {font-family:"Timestamp ArialMT";src:local("Arial-BoldMT"),local("Arial Bold");font-weight:700;font-style:normal;font-display:swap;}
 :root {
   /* Colors - Dark camera theme */
   --bg-primary: #0a0a0a;

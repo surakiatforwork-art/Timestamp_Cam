@@ -12,6 +12,9 @@ const OVERLAY_FONT_STACKS: Record<Exclude<OverlayFontFamily, `device:${string}`>
     'noto-thai-ui': '"Timestamp Noto Sans Thai UI", "Noto Sans Thai UI", sans-serif',
     'noto-thai-looped-ui': '"Timestamp Noto Sans Thai Looped UI", "Noto Sans Thai Looped UI", sans-serif',
     'system-sans': 'system-ui, -apple-system, "Segoe UI", sans-serif',
+    'arialmt': '"Timestamp ArialMT", "ArialMT", Arial, "Timestamp Noto Sans Thai UI", sans-serif',
+    'legacy-serif': 'Georgia, "Noto Serif Thai", serif',
+    'legacy-monospace': 'ui-monospace, monospace',
 };
 
 export function getOverlayFontStack(fontFamily: OverlayFontFamily): string {
@@ -22,6 +25,7 @@ export function getOverlayFontStack(fontFamily: OverlayFontFamily): string {
 
 function getBundledFontFamily(fontFamily: OverlayFontFamily): string | null {
     switch (fontFamily) {
+        case 'arialmt':
         case 'android-ui':
         case 'noto-thai-ui':
             return 'Timestamp Noto Sans Thai UI';
@@ -40,6 +44,9 @@ export async function ensureOverlayFontReady(
     if (!document.fonts?.load) return;
 
     if (fontFamily.startsWith('device:')) await loadDeviceFont(fontFamily);
+    if(fontFamily==='arialmt'){
+        try{await document.fonts.load(String(fontWeight)+' '+Math.max(1,Math.round(fontSize))+'px "Timestamp ArialMT"');}catch{}
+    }
     // A selected font may not include Thai glyphs. Keep the original bundled fallback available.
     const bundledFontFamily = getBundledFontFamily(fontFamily.startsWith('device:') ? 'android-ui' : fontFamily);
     if (!bundledFontFamily) return;

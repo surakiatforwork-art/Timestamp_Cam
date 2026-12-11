@@ -68,6 +68,9 @@ export type OverlayFontFamily =
     | 'noto-thai-ui'
     | 'noto-thai-looped-ui'
     | 'system-sans'
+    | 'arialmt'
+    | 'legacy-serif'
+    | 'legacy-monospace'
     | `device:${string}`;
 
 export type CameraFacing = 'environment' | 'user';

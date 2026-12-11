@@ -32,7 +32,7 @@ export default function CameraCapabilitiesPanel(){
         <div className="camera-engine-summary">
             <div className="camera-setting-symbol"><ShieldCheck size={22}/></div>
             <div className="camera-setting-copy">
-                <strong>{native?'CameraX':'WebView'}</strong>
+                <strong>{native?'CameraX':'Browser camera'}</strong>
                 <small>{native?'ระบบกล้องหลัก':'ระบบกล้องที่รองรับอุปกรณ์ทั่วไป'}</small>
             </div>
             <span className={'camera-engine-state'+(state.cameraStatus==='ready'?' ready':'')}>{state.cameraStatus==='ready'?'พร้อมใช้':state.cameraStatus==='starting'?'กำลังเปิด':'ไม่ได้เปิดกล้อง'}</span>

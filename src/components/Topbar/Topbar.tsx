@@ -3,6 +3,7 @@ import { useBackHandler } from '../../lib/backNavigation';
 import { CameraIcon, CameraOff, Download, ImagePlus, LoaderCircle, MoreVertical, Settings, Trash2 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { useCamera } from '../../hooks/useCamera';
+import { Capacitor } from '@capacitor/core';
 import { Camera } from '@capacitor/camera';
 import { downloadAll } from '../../lib/download';
 import { chooseDownloadMode } from '../common/ConfirmDialog';
@@ -15,6 +16,7 @@ export default function Topbar() {
     const [menuOpen,setMenuOpen]=useState(false);
     const [picking,setPicking]=useState(false);
     const pickerLock=useRef(false);
+    const fileInput=useRef<HTMLInputElement>(null);
     const moreRef=useRef<HTMLButtonElement>(null);
     const menuRef=useRef<HTMLDivElement>(null);
     const closeMenu=(restoreFocus=false)=>{
@@ -33,6 +35,7 @@ export default function Topbar() {
     },[menuOpen]);
     const handleImport = async () => {
         if(pickerLock.current||state.importProgress||state.downloadProgress||state.activeModal!=='none')return;
+        if(!Capacitor.isNativePlatform()){fileInput.current?.click();return;}
         pickerLock.current=true;setPicking(true);setMenuOpen(false);
         try {
             const result = await Camera.pickImages({
@@ -105,6 +108,12 @@ export default function Topbar() {
     const busy=!!state.downloadProgress||!!state.importProgress||picking;
     return (
         <header className="topbar">
+            <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={e=>{
+                const files=Array.from(e.currentTarget.files??[]);
+                e.currentTarget.value='';
+                if(!files.length||state.importProgress||state.downloadProgress)return;
+                window.dispatchEvent(new CustomEvent('import-files',{detail:files}));
+            }}/>
             <div className="topbar-left">
                 {/* Camera Toggle */}
                 <button
