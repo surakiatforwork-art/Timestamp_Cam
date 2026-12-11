@@ -67,8 +67,8 @@ function App() {
         );
     }
 
-    const adaptivePreset = !Capacitor.isNativePlatform() && state.settings.outputMode === 'preset';
-    const ratio = state.settings.presetSize.w / state.settings.presetSize.h;
+    const adaptivePreset = !Capacitor.isNativePlatform();
+    const ratio = state.settings.outputMode === 'preset' ? state.settings.presetSize.w / state.settings.presetSize.h : 3/4;
     return (
         <div className={adaptivePreset ? 'app web-preset-layout' : 'app'} style={adaptivePreset ? {'--capture-ratio': ratio} as CSSProperties : undefined}>
             <Topbar />

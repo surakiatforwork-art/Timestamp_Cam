@@ -42,7 +42,7 @@ export function useCapture() {
             const isFrontCamera = state.facingMode === 'user';
 
             try {
-                const adaptivePreset=!Capacitor.isNativePlatform()&&state.settings.outputMode==='preset';
+                const adaptivePreset=!Capacitor.isNativePlatform();
                 const geometry=adaptivePreset?getLiveOutputGeometry(actualVfW,actualVfH,state.settings,true).source:null;
                 const captureW=geometry?.w??actualVfW,captureH=geometry?.h??actualVfH;
                 const reference=calculateCaptureCrop(dims.width,dims.height,captureW,captureH,1);

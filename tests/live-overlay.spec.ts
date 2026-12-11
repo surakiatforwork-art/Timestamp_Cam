@@ -153,7 +153,7 @@ test('zoom cycles 1x 2x 3x without resizing or repainting static stamp; export k
             const seen:{text:string;size:number;x:number;y:number}[]=[];
             const old=CanvasRenderingContext2D.prototype.fillText;
             CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...rest){
-                if(!this.canvas.className){const m=this.getTransform();seen.push({text,size:parseFloat(this.font.match(/([0-9.]+)px/)![1])/this.canvas.width,x:m.e/this.canvas.width,y:m.f/this.canvas.height});}
+                if(!this.canvas.className){const m=this.getTransform();seen.push({text,size:parseFloat(this.font.match(/([0-9.]+)px/)![1])*m.a/this.canvas.width,x:m.e/this.canvas.width,y:m.f/this.canvas.height});}
                 return old.call(this,text,x,y,...rest);
             };
             try{

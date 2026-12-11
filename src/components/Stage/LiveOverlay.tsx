@@ -22,9 +22,11 @@ export default memo(function LiveOverlay({videoRef,frameRef,settings,active}:Pro
         let stopped=false, fontsReady=false, raf=0, timer:ReturnType<typeof setTimeout>|undefined;
         let dimensionsKey='',lastTimeKey='',lastLocationKey='';
         const visible=()=>active&&!document.hidden;
-        const layout=(element:HTMLElement,rect:{x:number;y:number;w:number;h:number})=>{
-            element.style.left=rect.x+'px';element.style.top=rect.y+'px';
-            element.style.width=rect.w+'px';element.style.height=rect.h+'px';
+        const layout=(element:HTMLElement,rect:{x:number;y:number;w:number;h:number},fw:number,fh:number)=>{
+            // Percentages are relative to the measured viewfinder, not viewport or device pixels.
+            element.style.left=rect.x/fw*100+'%';element.style.top=rect.y/fh*100+'%';
+            element.style.width=rect.w/fw*100+'%';element.style.height=rect.h/fh*100+'%';
+            element.style.right='auto';element.style.bottom='auto';
         };
         const clearTimer=()=>{clearTimeout(timer);timer=undefined;};
         const draw=()=>{
@@ -33,11 +35,11 @@ export default memo(function LiveOverlay({videoRef,frameRef,settings,active}:Pro
             const rect=frame.getBoundingClientRect(),fw=rect.width,fh=rect.height;
             if(!fw||!fh)return;
             const geometry=getLiveOutputGeometry(fw,fh,settings,!Capacitor.isNativePlatform());
-            layout(output,geometry.output);layout(source,geometry.source);
+            layout(output,geometry.output,fw,fh);layout(source,geometry.source,fw,fh);
             const native=nativeDimensions(video);const width=native.width||video.videoWidth,height=native.height||video.videoHeight;
             if(!visible()||!fontsReady||!width||!height)return;
             // Use the unzoomed frame as the stable overlay reference. Only video zooms.
-            const crop=calculateCaptureCrop(width,height,fw,fh,1);
+            const crop=calculateCaptureCrop(width,height,geometry.source.w,geometry.source.h,1);
             const ow=settings.outputMode==='original'?crop.outW:settings.presetSize.w;
             const oh=settings.outputMode==='original'?crop.outH:settings.presetSize.h;
             // Cap density and surface dimensions on low-end devices.
@@ -96,7 +98,7 @@ export default memo(function LiveOverlay({videoRef,frameRef,settings,active}:Pro
             video.removeEventListener('loadedmetadata',schedule);video.removeEventListener('resize',schedule);
             document.removeEventListener('visibilitychange',visibility);
             window.removeEventListener('native-app-resume',schedule);
-            source.style.left='';source.style.top='';source.style.width='';source.style.height='';
+            source.style.left='';source.style.top='';source.style.width='';source.style.height='';source.style.right='';source.style.bottom='';
         };
     },[videoRef,frameRef,settings,active]);
     return <div ref={outputRef} className={`live-overlay-output ${settings.outputMode==='preset'?'preset-'+settings.fitMode:''}`} aria-hidden="true">

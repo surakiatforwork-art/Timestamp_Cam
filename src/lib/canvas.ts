@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { encodeCaptureJpeg } from './captureEncoder';
 import { getOriginalBlob } from './db';
 import { canReuseRawJpeg } from './rawExport';
@@ -267,11 +268,90 @@ export function overlayFontSize(outputW:number,outputH:number,settings:Settings,
 export function drawOverlayLayer(ctx:OverlayContext,canvasW:number,canvasH:number,
     outputW:number,outputH:number,scale:number,settings:Settings,lines:string[],layer:'time'|'location') {
     if(!lines.length)return;
+    if(!Capacitor.isNativePlatform()){
+        drawWebOverlayLayer(ctx,canvasW,canvasH,outputW,outputH,settings,lines,layer);
+        return;
+    }
     renderOverlayInFrame(ctx,canvasW,canvasH,lines,
         layer==='time'?settings.timeFrame:settings.locationFrame,
         layer==='time'?settings.timeTextAlignment:settings.locationTextAlignment,
         settings.overlayPadding*scale,overlayFontSize(outputW,outputH,settings,scale),
         settings.overlayFontFamily,settings.overlayFontWeight,settings.overlayStrokeWidth*scale,settings.overlayFontHeightScale);
+}
+
+// Layout text in image coordinates, never in CSS pixels or a reduced preview's
+// raster coordinates. Explicit left anchors avoid browser-dependent right
+// alignment under translated/scaled Canvas contexts.
+function drawWebOverlayLayer(ctx:OverlayContext,cw:number,ch:number,ow:number,oh:number,
+    settings:Settings,lines:string[],layer:'time'|'location') {
+    if(!(cw>0&&ch>0&&ow>0&&oh>0))return;
+    const frame=layer==='time'?settings.timeFrame:settings.locationFrame;
+    const align=layer==='time'?settings.timeTextAlignment:settings.locationTextAlignment;
+    const bound=(v:number,min:number,max:number)=>Math.max(min,Math.min(max,v));
+    const safe=(v:number,fallback:number)=>Number.isFinite(v)?v:fallback;
+    const x=bound(safe(frame.x,0),0,.99)*ow,y=bound(safe(frame.y,0),0,.99)*oh;
+    const w=bound(safe(frame.width,1)*ow,Math.min(ow-x,1),ow-x);
+    const h=bound(safe(frame.height,1)*oh,Math.min(oh-y,1),oh-y);
+    const padding=bound(safe(settings.overlayPadding,26),0,Math.min(w,h)*.2);
+    const stroke=bound(safe(settings.overlayStrokeWidth,.4),0,Math.min(w,h)*.05);
+    const margin=Math.min(Math.min(w,h)*.22,Math.max(padding,stroke+2));
+    const availableW=Math.max(1,w-margin*2);
+    const availableH=Math.max(1,h-margin*2);
+    const stretch=bound(safe(settings.overlayFontHeightScale,1),.5,3);
+    let fontSize=bound(safe(overlayFontSize(ow,oh,settings,1),32),1,Math.max(1,Math.min(ow,oh)));
+    const setFont=()=>{ctx.font=String(settings.overlayFontWeight)+' '+fontSize+'px '+getOverlayFontStack(settings.overlayFontFamily);};
+    ctx.save();
+    ctx.scale(cw/ow,ch/oh);
+    ctx.direction='ltr';
+    ctx.textAlign='left';
+    ctx.textBaseline='alphabetic';
+    const wrap=()=>{
+        setFont();
+        return lines.flatMap(line=>{
+            const words=wrapOverlayText(ctx,line,availableW);
+            return words.flatMap(word=>{
+                if(ctx.measureText(word).width<=availableW)return [word];
+                // Split even an unbroken Thai address or long token safely.
+                const chunks:string[]=[];let current='';
+                for(const char of Array.from(word)){
+                    if(current&&ctx.measureText(current+char).width>availableW){chunks.push(current);current=char;}
+                    else current+=char;
+                }
+                if(current)chunks.push(current);
+                return chunks;
+            });
+        });
+    };
+    let wrapped=wrap();
+    let lineHeight=fontSize*1.3*stretch;
+    // Preserve user's frame and alignment; shrink only when text would overflow it.
+    for(let i=0;i<12&&wrapped.length*lineHeight>availableH&&fontSize>1;i++){
+        fontSize=Math.max(1,fontSize*Math.min(.92,availableH/(wrapped.length*lineHeight)));
+        wrapped=wrap();lineHeight=fontSize*1.3*stretch;
+    }
+    const total=wrapped.length*lineHeight;
+    const start=align.vertical==='bottom'?y+h-margin-total:align.vertical==='middle'?y+(h-total)/2:y+margin;
+    ctx.lineJoin='round';ctx.lineWidth=stroke;
+    ctx.strokeStyle='rgba(0,0,0,.85)';ctx.fillStyle='#fff';
+    for(let i=0;i<wrapped.length;i++){
+        const line=wrapped[i],m=ctx.measureText(line);
+        const left=Math.max(0,m.actualBoundingBoxLeft||0);
+        const right=Math.max(m.width,m.actualBoundingBoxRight||0);
+        const ink=left+right;
+        const horizontalScale=Math.min(1,availableW/Math.max(1,ink));
+        const inkWidth=ink*horizontalScale;
+        const edge=align.horizontal==='right'?x+w-margin-inkWidth:align.horizontal==='center'?x+(w-inkWidth)/2:x+margin;
+        const asc=m.actualBoundingBoxAscent||fontSize*.8;
+        const desc=m.actualBoundingBoxDescent||fontSize*.2;
+        const baseline=bound(start+i*lineHeight+asc*stretch,margin+asc*stretch,Math.max(margin+asc*stretch,oh-margin-desc*stretch));
+        ctx.save();
+        ctx.translate(edge+left*horizontalScale,baseline);
+        ctx.scale(horizontalScale,stretch);
+        if(stroke>0)ctx.strokeText(line,0,0);
+        ctx.fillText(line,0,0);
+        ctx.restore();
+    }
+    ctx.restore();
 }
 
 // Shared capture dimensions (including digital zoom) without allocating a canvas.
@@ -284,14 +364,14 @@ export function calculateCaptureCrop(videoW:number,videoH:number,vfW:number,vfH:
 }
 
 export function getLiveOutputGeometry(vfW:number,vfH:number,settings:Settings,adaptivePreset=false) {
-    const ratio=settings.outputMode==='preset'?settings.presetSize.w/settings.presetSize.h:vfW/vfH;
+    const ratio=settings.outputMode==='preset'?settings.presetSize.w/settings.presetSize.h:adaptivePreset?3/4:vfW/vfH;
     const w=Math.min(vfW,vfH*ratio),h=w/ratio;
     const output={x:(vfW-w)/2,y:(vfH-h)/2,w,h};
     // Cover retains the full capture preview and shows the exact export crop.
     // Contain displays the entire exported frame, including its black letterbox.
-    if(adaptivePreset && settings.outputMode==='preset'){
+    if(adaptivePreset){
         // Preserve contain as an uncropped 3:4 camera composition inside the preset.
-        const sourceRatio=settings.fitMode==='contain'?3/4:ratio;
+        const sourceRatio=settings.outputMode==='preset'&&settings.fitMode==='contain'?3/4:ratio;
         const sw=Math.min(w,h*sourceRatio),sh=sw/sourceRatio;
         return {output,source:{x:(vfW-sw)/2,y:(vfH-sh)/2,w:sw,h:sh}};
     }
