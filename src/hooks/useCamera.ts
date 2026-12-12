@@ -286,6 +286,7 @@ export function useCamera(controller = false) {
         const markSuspended = () => {
             if (!cameraOn) return;
             shouldRefreshOnResumeRef.current = true;
+            if(resumeTimerRef.current){clearTimeout(resumeTimerRef.current);resumeTimerRef.current=null;}
             stopCamera();
         };
         const refreshAfterResume = () => {
@@ -293,6 +294,8 @@ export function useCamera(controller = false) {
             shouldRefreshOnResumeRef.current = false;
             if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
             resumeTimerRef.current = setTimeout(() => {
+                resumeTimerRef.current=null;
+                if(document.hidden){shouldRefreshOnResumeRef.current=true;return;}
                 startCamera();
             }, 250);
         };

@@ -1,5 +1,6 @@
 import './App.css';
-import { useEffect } from 'react';
+import { useEffect, type CSSProperties } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { useLocationTracker } from './lib/liveLocation';
 import { setCameraKeepScreenOn } from './lib/deviceFeedback';
 import { handleBack, useBackHandler } from './lib/backNavigation';
@@ -66,8 +67,10 @@ function App() {
         );
     }
 
+    const iosLayout=Capacitor.getPlatform()==='ios';
+    const ratio=state.settings.outputMode==='preset'?state.settings.presetSize.w/state.settings.presetSize.h:3/4;
     return (
-        <div className="app">
+        <div className={iosLayout?'app ios-image-layout':'app'} style={iosLayout?{'--capture-ratio':ratio} as CSSProperties:undefined}>
             <Topbar />
             <Stage />
             <BottomControls />

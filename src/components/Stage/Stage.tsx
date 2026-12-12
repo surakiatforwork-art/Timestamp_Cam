@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { Sun, Hand } from 'lucide-react';
 import { useConfirmOpen } from '../common/ConfirmDialog';
 import { useEffect, useRef, useLayoutEffect, useState, type PointerEvent as ReactPointerEvent } from 'react';
@@ -215,7 +216,9 @@ export default function Stage() {
         const frame=viewfinderRef.current;if(!frame)return;
         let raf=0;
         const layout=()=>{raf=0;const r=frame.getBoundingClientRect();const g=getLiveOutputGeometry(r.width,r.height,settings).source;const d=window.devicePixelRatio||1;
-            void nativeCamera.layout({x:Math.round((r.left+g.x)*d),y:Math.round((r.top+g.y)*d),width:Math.round(g.w*d),height:Math.round(g.h*d),visible:nativeLayoutActive}).catch(()=>{});};
+            if(Capacitor.getPlatform()==='ios'){
+                void nativeCamera.layout({x:r.left+g.x,y:r.top+g.y,width:g.w,height:g.h,visible:nativeLayoutActive,coordinateSpace:'css'}).catch(()=>{});
+            }else void nativeCamera.layout({x:Math.round((r.left+g.x)*d),y:Math.round((r.top+g.y)*d),width:Math.round(g.w*d),height:Math.round(g.h*d),visible:nativeLayoutActive}).catch(()=>{});};
         const schedule=()=>{if(!raf)raf=requestAnimationFrame(layout);};
         document.documentElement.classList.toggle('native-camera-visible',nativeLayoutActive);
         layout();const resize=new ResizeObserver(schedule);resize.observe(frame);window.addEventListener('resize',schedule);

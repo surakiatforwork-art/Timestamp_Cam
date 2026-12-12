@@ -1,7 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { nativeCamera,nativeDimensions,nativeEnabled,takeNativeJpeg } from '../lib/nativeCamera';
-import { calculateCaptureCrop, captureFromVideo, processImportedImage } from '../lib/canvas';
+import { Capacitor } from '@capacitor/core';
+import { calculateCaptureCrop, captureFromVideo, processImportedImage, getLiveOutputGeometry } from '../lib/canvas';
 import { generateId } from '../lib/format';
 import { snapshotLiveLocation } from '../lib/liveLocation';
 import { log } from '../lib/logger';
@@ -39,18 +40,22 @@ export function useCapture() {
             const actualVfH = sourceRect.height || vfHeight || video.clientHeight;
 
             const isFrontCamera = state.facingMode === 'user';
+            let recoveryPath:string|undefined;
 
             try {
-                const reference=calculateCaptureCrop(dims.width,dims.height,actualVfW,actualVfH,1);
+                const geometry=Capacitor.getPlatform()==='ios'?getLiveOutputGeometry(actualVfW,actualVfH,state.settings).source:{w:actualVfW,h:actualVfH};
+                if(!(geometry.w>0&&geometry.h>0))throw Error('Camera frame not ready');
+                const reference=calculateCaptureCrop(dims.width,dims.height,geometry.w,geometry.h,1);
                 let nativePath:string|undefined;
                 let width:number,height:number,baseBlob:Blob|undefined;
                 if(native){
-                    const captured=await takeNativeJpeg(actualVfW/actualVfH,isFrontCamera,state.settings.nativeCaptureMode==='instant');
+                    const captured=await takeNativeJpeg(geometry.w/geometry.h,isFrontCamera,state.settings.nativeCaptureMode==='instant');
                     if(captured.snapshotMs!==undefined)log('Instant preview snapshot: '+captured.snapshotMs+'ms');
                     if(captured.sensorOffsetMs!==undefined)log('Sensor frame offset: '+captured.sensorOffsetMs.toFixed(1)+'ms');
                     nativePath=captured.path;width=captured.width;height=captured.height;
+                    if(Capacitor.getPlatform()==='ios')recoveryPath=nativePath;
                 }else{
-                    const captured=captureFromVideo(video,actualVfW,actualVfH,isFrontCamera,Number(video.dataset.captureZoom??1));
+                    const captured=captureFromVideo(video,geometry.w,geometry.h,isFrontCamera,Number(video.dataset.captureZoom??1));
                     width=captured.width;height=captured.height;baseBlob=await captured.blob;
                 }
                 window.dispatchEvent(new Event("timestamp-capture-saving"));
@@ -74,8 +79,14 @@ export function useCapture() {
                 };
 
                 if(nativePath){
-                    try{await addNativePhoto(record,nativePath);}
-                    finally{void nativeCamera.release({path:nativePath}).catch(()=>{});}
+                    if(Capacitor.getPlatform()==='ios'){
+                        await addNativePhoto(record,nativePath);
+                        recoveryPath=undefined;
+                        void nativeCamera.release({path:nativePath}).catch(()=>{});
+                    }else{
+                        try{await addNativePhoto(record,nativePath);}
+                        finally{void nativeCamera.release({path:nativePath}).catch(()=>{});}
+                    }
                 }else if(baseBlob)await addPhoto({...record,baseBlob});
                 else throw Error('No captured image');
                 log(`Capture timing: encode ${Math.round(encodeFinished-captureStarted)}ms, save ${Math.round(performance.now()-encodeFinished)}ms, total ${Math.round(performance.now()-captureStarted)}ms`);
@@ -83,7 +94,7 @@ export function useCapture() {
             } catch (e) {
                 window.dispatchEvent(new Event("timestamp-capture-failed"));
                 log(`Capture failed: ${e}`, 'error');
-                showToast('ถ่ายหรือบันทึกภาพไม่สำเร็จ กรุณาตรวจสอบพื้นที่ว่างในเครื่อง', 'error');
+                showToast(recoveryPath?'บันทึกเข้าคลังไม่สำเร็จ แต่เก็บไฟล์ภาพไว้ในแอป Files > Timestamp Recovery แล้ว':'ถ่ายหรือบันทึกภาพไม่สำเร็จ กรุณาตรวจสอบพื้นที่ว่างในเครื่อง', 'error');
             } finally {
                 captureInFlightRef.current = false;
                 setIsCapturing(false);

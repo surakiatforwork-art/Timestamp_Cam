@@ -5,13 +5,14 @@ import { confirmAction } from '../common/ConfirmDialog';
 import { ArrowDown, ArrowDownLeft, ArrowDownRight, ArrowLeft, ArrowRight, ArrowUp, ArrowUpLeft, ArrowUpRight, ChevronRight, CircleDot, Check, ClipboardList, Clock, Download, FileText, Frame, LoaderCircle, LocateFixed, Map, MapPin, NotebookPen, RefreshCw, Ruler, Search, Settings, Tag, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useState, useEffect, useRef, useLayoutEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { PRESET_SIZES, resetSettings } from '../../lib/settings';
+import { resetSettings } from '../../lib/settings';
 import { requestLocationPermission, reverseGeocodeDetails, forwardGeocode } from '../../lib/geocoding';
 import { getLogs, clearLogs, copyLogs, subscribeToLogs } from '../../lib/logger';
-import type { OverlayTextAlignment, PresetSize, TimestampFormat } from '../../types';
+import type { OverlayTextAlignment, TimestampFormat } from '../../types';
 import { useLiveLocation } from '../../lib/liveLocation';
 import OverlayFrameEditor from '../common/OverlayFrameEditor';
 import OverlayFontPicker from '../common/OverlayFontPicker';
+import PresetRatioPicker from '../common/PresetRatioPicker';
 import CameraCapabilitiesPanel from '../common/CameraCapabilitiesPanel';
 
 const ALIGNMENT_OPTIONS: Array<{ horizontal: OverlayTextAlignment['horizontal']; vertical: OverlayTextAlignment['vertical']; icon: typeof ArrowUp; label: string }> = [
@@ -184,24 +185,6 @@ export default function SettingsModal() {
         showToast('คัดลอก log แล้ว', 'success');
     };
 
-    // Group presets by orientation
-    const portraitPresets = PRESET_SIZES.filter((p) => p.orientation === 'portrait');
-    const landscapePresets = PRESET_SIZES.filter((p) => p.orientation === 'landscape');
-
-    const currentPreset = PRESET_SIZES.find(
-        (p) => p.width === settings.presetSize.w && p.height === settings.presetSize.h
-    );
-
-    const handlePresetChange = (preset: PresetSize) => {
-        dispatch({
-            type: 'SET_SETTINGS',
-            payload: {
-                presetSize: { w: preset.width, h: preset.height },
-                presetOrientation: preset.orientation,
-            },
-        });
-    };
-
     const categories = [
         {id:'time',title:'เวลาและ Timestamp',icon:Clock,description:'เวลาถ่ายภาพ · รูปแบบวันที่',value:'เวลาปัจจุบัน'},
         {id:'location',title:'ตำแหน่ง',icon:MapPin,description:'GPS · แผนที่ · รายละเอียดที่อยู่',value:settings.locationEnabled?'เปิด':'ปิด'},
@@ -288,46 +271,14 @@ export default function SettingsModal() {
                                 }}
                             >
                                 <option value="original">Original (ขนาดเดิม)</option>
-                                <option value="preset">Preset (กำหนดขนาด)</option>
+                                <option value="preset">Preset (กำหนดอัตราส่วน)</option>
                             </select>
                         </div>
 
                         {settings.outputMode === 'preset' && (
                             <>
-                                <div className="settings-row">
-                                    <label>มุมมอง</label>
-                                    <select
-                                        value={settings.presetOrientation}
-                                        onChange={(e) => {
-                                            const orientation = e.target.value as 'portrait' | 'landscape';
-                                            const presets = orientation === 'portrait' ? portraitPresets : landscapePresets;
-                                            if (presets.length > 0) {
-                                                handlePresetChange(presets[0]);
-                                            }
-                                        }}
-                                    >
-                                        <option value="portrait">แนวตั้ง (Portrait)</option>
-                                        <option value="landscape">แนวนอน (Landscape)</option>
-                                    </select>
-                                </div>
-
-                                <div className="settings-row">
-                                    <label>ขนาด Preset</label>
-                                    <select
-                                        value={currentPreset?.label || ''}
-                                        onChange={(e) => {
-                                            const preset = PRESET_SIZES.find((p) => p.label === e.target.value);
-                                            if (preset) handlePresetChange(preset);
-                                        }}
-                                    >
-                                        {(settings.presetOrientation === 'portrait' ? portraitPresets : landscapePresets).map((p) => (
-                                            <option key={p.label} value={p.label}>
-                                                {p.label}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-
+                                <PresetRatioPicker size={settings.presetSize} orientation={settings.presetOrientation}
+                                    onChange={(presetSize,presetOrientation)=>dispatch({type:'SET_SETTINGS',payload:{presetSize,presetOrientation}})}/>
                                 <div className="settings-row">
                                     <label>Fit Mode</label>
                                     <select

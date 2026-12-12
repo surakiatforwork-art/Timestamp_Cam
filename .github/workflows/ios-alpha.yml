@@ -1,7 +1,7 @@
 name: iOS Alpha IPA
 on:
   push:
-    branches: [feature/ios]
+    branches: [feature/ios, feature/ios-hardening]
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +35,7 @@ jobs:
           unzip -t Timestamp_Cam_iOS_v0.1.0_alpha_unsigned.ipa | tail -n 1
           shasum -a 256 Timestamp_Cam_iOS_v0.1.0_alpha_unsigned.ipa
       - name: Upload IPA
+        if: github.ref == 'refs/heads/feature/ios'
         uses: actions/upload-artifact@v4
         with:
           name: Timestamp-Cam-iOS-Alpha

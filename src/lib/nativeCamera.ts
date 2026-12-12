@@ -11,7 +11,7 @@ interface NativeCameraBridge {
     start(options:{id:string;zoom:number;gesture?:boolean}):Promise<{width:number;height:number;hasTorch:boolean;gestureAvailable?:boolean;zoomMax?:number;exposureMin?:number;exposureMax?:number;exposureStep?:number;exposureIndex?:number}>;
     setExposure(options:{index:number}):Promise<{index:number}>;
     stop():Promise<void>;
-    layout(options:{x:number;y:number;width:number;height:number;visible:boolean}):Promise<void>;
+    layout(options:{x:number;y:number;width:number;height:number;visible:boolean;coordinateSpace?:'css'}):Promise<void>;
     setZoom(options:{zoom:number}):Promise<void>;
     setTorch(options:{on:boolean}):Promise<void>;
     capture(options:{aspect:number;mirror:boolean;instant:boolean}):Promise<{path:string;width:number;height:number;snapshotMs?:number;sensorOffsetMs?:number}>;

@@ -1646,3 +1646,11 @@ html.timestamp-native-map-open .app > :not(.native-map-mode):not(.toast-containe
 @media(prefers-reduced-motion:reduce){
     .preview-modal .preview-sheet,.preview-modal .preview-scrim {animation:none;}
 }
+
+/* iOS only: reserve the exact output ratio before distributing control space. */
+.ios-image-layout > .stage {width:100%;height:auto;aspect-ratio:var(--capture-ratio);flex:0 1 auto;min-height:0;background:var(--bg-secondary);}
+.ios-image-layout > .topbar {flex:1 0 auto;}
+.ios-image-layout > .bottom-controls {flex:2 0 auto;display:flex;flex-direction:column;justify-content:space-between;}
+.ios-image-layout .viewfinder {width:min(100cqw,calc(100cqh * var(--capture-ratio)));height:min(100cqh,calc(100cqw / var(--capture-ratio)));aspect-ratio:var(--capture-ratio);}
+.ios-image-layout .live-overlay-output.preset-cover,.ios-image-layout .live-overlay-output.preset-contain {outline:none;box-shadow:none;}
+.ios-image-layout {padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px);}

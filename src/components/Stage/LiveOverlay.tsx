@@ -1,4 +1,5 @@
 import { nativeDimensions } from '../../lib/nativeCamera';
+import { Capacitor } from '@capacitor/core';
 import { memo, useLayoutEffect, useRef, type RefObject } from 'react';
 import { calculateCaptureCrop, drawOverlayLayer, ensureOverlayFontReady, getLiveOutputGeometry, getPhotoOverlay, overlayFontSize } from '../../lib/canvas';
 import type { Settings } from '../../types';
@@ -33,10 +34,12 @@ export default memo(function LiveOverlay({videoRef,frameRef,settings,active}:Pro
             if(!fw||!fh)return;
             const geometry=getLiveOutputGeometry(fw,fh,settings);
             layout(output,geometry.output);layout(source,geometry.source);
+            if(Capacitor.getPlatform()==='ios'){for(const el of [output,source]){el.style.right='auto';el.style.bottom='auto';}}
             const native=nativeDimensions(video);const width=native.width||video.videoWidth,height=native.height||video.videoHeight;
             if(!visible()||!fontsReady||!width||!height)return;
             // Use the unzoomed frame as the stable overlay reference. Only video zooms.
-            const crop=calculateCaptureCrop(width,height,fw,fh,1);
+            const capture=Capacitor.getPlatform()==='ios'?geometry.source:{w:fw,h:fh};
+            const crop=calculateCaptureCrop(width,height,capture.w,capture.h,1);
             const ow=settings.outputMode==='original'?crop.outW:settings.presetSize.w;
             const oh=settings.outputMode==='original'?crop.outH:settings.presetSize.h;
             // Cap density and surface dimensions on low-end devices.
@@ -95,7 +98,7 @@ export default memo(function LiveOverlay({videoRef,frameRef,settings,active}:Pro
             video.removeEventListener('loadedmetadata',schedule);video.removeEventListener('resize',schedule);
             document.removeEventListener('visibilitychange',visibility);
             window.removeEventListener('native-app-resume',schedule);
-            source.style.left='';source.style.top='';source.style.width='';source.style.height='';
+            source.style.left='';source.style.top='';source.style.width='';source.style.height='';source.style.right='';source.style.bottom='';
         };
     },[videoRef,frameRef,settings,active]);
     return <div ref={outputRef} className={`live-overlay-output ${settings.outputMode==='preset'?'preset-'+settings.fitMode:''}`} aria-hidden="true">

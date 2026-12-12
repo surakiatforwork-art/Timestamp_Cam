@@ -118,7 +118,9 @@ export async function downloadAll(
         const memory=(navigator as Navigator & {deviceMemory?:number}).deviceMemory;
         const pixels=(p:Photo)=>Math.max(p.width*p.height,settings.outputMode==='preset'?settings.presetSize.w*settings.presetSize.h:0);
         const veryLarge=photos.some(p=>pixels(p)>16000000);
-        const renderSlots=Capacitor.getPlatform()==="ios"||veryLarge||(memory!==undefined&&memory<=2)?1:2;
+        const ios=Capacitor.getPlatform()==='ios';
+        const writeSlots=ios?1:2;
+        const renderSlots=ios||veryLarge||(memory!==undefined&&memory<=2)?1:2;
         const pendingWrites=new Set<Promise<void>>();
         let pendingBytes=0;
         const byteBudget=memory!==undefined&&memory<=2?16*1024*1024:32*1024*1024;
@@ -130,7 +132,7 @@ export async function downloadAll(
             reserve=new Promise<void>(r=>{unlock=r;});
             await previous;
             try{
-                while(pendingWrites.size>=2||(pendingWrites.size>0&&pendingBytes+blob.size>byteBudget))await Promise.race(pendingWrites);
+                while(pendingWrites.size>=writeSlots||(pendingWrites.size>0&&pendingBytes+blob.size>byteBudget))await Promise.race(pendingWrites);
                 pendingBytes+=blob.size;
                 let job:Promise<void>;
                 job=saveToNative(blob,exportFilename(index,format,mode,batchTime)).then(()=>{
@@ -147,7 +149,7 @@ export async function downloadAll(
                 try{
                     // Don't render a third high-resolution image while disk is
                     // congested. Keep at most two writes and bounded renders.
-                    while(pendingWrites.size>=2||pendingBytes>=byteBudget)await Promise.race(pendingWrites);
+                    while(pendingWrites.size>=writeSlots||pendingBytes>=byteBudget)await Promise.race(pendingWrites);
                     const blob=await renderPhotoToBlob(photos[index],settings,format,quality,mode);
                     await publish(blob,index);
                 }catch(e){console.error('Export render failed:',e);onProgress(++completed,total);}

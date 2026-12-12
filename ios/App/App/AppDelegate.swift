@@ -58,15 +58,31 @@ import CoreImage
 import ImageIO
 
 class TimestampBridgeController: CAPBridgeViewController {
+    private var wasBackgrounded=false
+    @objc private func didEnterBackground(){
+        wasBackgrounded=true
+        UIApplication.shared.isIdleTimerDisabled=false
+        webView?.evaluateJavaScript("window.dispatchEvent(new Event('native-app-pause'));",completionHandler:nil)
+    }
+    @objc private func didBecomeActive(){
+        guard wasBackgrounded else{return}
+        wasBackgrounded=false
+        // A suspended WKWebView may not have processed the earlier pause.
+        webView?.evaluateJavaScript("window.dispatchEvent(new Event('native-app-pause'));window.dispatchEvent(new Event('native-app-resume'));",completionHandler:nil)
+    }
+    deinit{NotificationCenter.default.removeObserver(self)}
     override func viewDidLoad() {
         super.viewDidLoad()
         guard let web=webView else{return}
         let root=UIView(frame:web.frame)
-        root.backgroundColor = .systemBackground
+        root.backgroundColor = .black
         view=root
         web.frame=root.bounds
         web.autoresizingMask=[.flexibleWidth,.flexibleHeight]
         root.addSubview(web)
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        NotificationCenter.default.addObserver(self,selector:#selector(didEnterBackground),name:UIApplication.didEnterBackgroundNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(didBecomeActive),name:UIApplication.didBecomeActiveNotification,object:nil)
     }
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(TimestampPhotoExport())
@@ -275,7 +291,11 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
     private var device:AVCaptureDevice?
     private var photoOutput:AVCapturePhotoOutput?
     private var latest:CVPixelBuffer?
+    // The frame delegate runs on a separate queue. Identity prevents old frames
+    // from a stopped session entering a newly started camera.
+    private var currentVideoOutput:AVCaptureVideoDataOutput?
     private var captureCall:CAPPluginCall?
+    private var captureID:Int64?
     private var captureAspect:Double=1
     private var captureMirror=false
     private var active=false,latched=false
@@ -290,8 +310,30 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
     override func load(){
         handRequest.maximumHandCount=2
         NotificationCenter.default.addObserver(self,selector:#selector(background),name:UIApplication.didEnterBackgroundNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(runtimeError(_:)),name:AVCaptureSession.runtimeErrorNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(interruptionEnded(_:)),name:AVCaptureSession.interruptionEndedNotification,object:nil)
     }
     @objc private func background(){queue.async{self.stopSession()}}
+    @objc private func runtimeError(_ note:Notification){
+        guard let affected=note.object as? AVCaptureSession else{return}
+        let message=(note.userInfo?[AVCaptureSessionErrorKey] as? Error)?.localizedDescription ?? "Camera session error"
+        queue.async{
+            guard self.session === affected else{return}
+            self.stopSession()
+            self.notifyListeners("cameraError",data:["message":message])
+        }
+    }
+    @objc private func interruptionEnded(_ note:Notification){
+        guard let affected=note.object as? AVCaptureSession else{return}
+        queue.async{
+            guard self.session === affected else{return}
+            if !affected.isRunning{affected.startRunning()}
+            if !affected.isRunning{
+                self.stopSession()
+                self.notifyListeners("cameraError",data:["message":"Camera could not resume"])
+            }
+        }
+    }
     deinit{NotificationCenter.default.removeObserver(self)}
     @objc func list(_ call:CAPPluginCall){call.resolve(["ids":timestampDevices().map{$0.uniqueID}])}
     @objc func start(_ call:CAPPluginCall){
@@ -322,7 +364,7 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
                     self.session=session;self.device=d;self.photoOutput=photo
                     try d.lockForConfiguration();d.videoZoomFactor=max(1,min(CGFloat(call.getDouble("zoom") ?? 1),d.activeFormat.videoMaxZoomFactor));d.unlockForConfiguration()
                     let size=CMVideoFormatDescriptionGetDimensions(d.activeFormat.formatDescription)
-                    self.lock.lock();self.frameWidth=Int(min(size.width,size.height));self.frameHeight=Int(max(size.width,size.height));self.lock.unlock()
+                    self.lock.lock();self.currentVideoOutput=video;self.latest=nil;self.frameWidth=Int(min(size.width,size.height));self.frameHeight=Int(max(size.width,size.height));self.lock.unlock()
                     DispatchQueue.main.async{
                         guard let web=self.bridge?.webView,let parent=web.superview else{call.reject("Preview host unavailable");self.queue.async{self.stopSession()};return}
                         let host=self.host ?? UIView(frame:.zero)
@@ -338,8 +380,7 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
                         self.queue.async{
                             guard self.session === session else{call.reject("Camera superseded");return}
                             session.startRunning()
-                            if !session.isRunning{call.reject("Camera failed to start");return}
-                            call.resolve(["width":self.frameWidth,"height":self.frameHeight,"hasTorch":d.hasTorch,"gestureAvailable":true,"zoomMax":Double(min(3,d.activeFormat.videoMaxZoomFactor)),"exposureMin":Int(ceil(d.minExposureTargetBias*3)),"exposureMax":Int(floor(d.maxExposureTargetBias*3)),"exposureStep":1.0/3,"exposureIndex":0])
+                            self.finishStarting(session,device:d,call:call,deadline:ProcessInfo.processInfo.systemUptime+2.0)
                         }
                     }
                 } catch {self.stopSession();call.reject(error.localizedDescription)}
@@ -351,9 +392,21 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
         default:begin(false)
         }
     }
+    private func finishStarting(_ expected:AVCaptureSession,device d:AVCaptureDevice,call:CAPPluginCall,deadline:Double){
+        guard session === expected else{call.reject("Camera superseded");return}
+        lock.lock();let ready=latest != nil;let w=frameWidth,h=frameHeight;lock.unlock()
+        if expected.isRunning && ready{
+            call.resolve(["width":w,"height":h,"hasTorch":d.hasTorch,"gestureAvailable":true,"zoomMax":Double(min(3,d.activeFormat.videoMaxZoomFactor)),"exposureMin":Int(ceil(d.minExposureTargetBias*3)),"exposureMax":Int(floor(d.maxExposureTargetBias*3)),"exposureStep":1.0/3,"exposureIndex":0])
+        }else if ProcessInfo.processInfo.systemUptime>=deadline{
+            stopSession();call.reject("Camera did not deliver a frame")
+        }else{
+            queue.asyncAfter(deadline:.now()+0.05){self.finishStarting(expected,device:d,call:call,deadline:deadline)}
+        }
+    }
     private func stopSession(){
+        lock.lock();currentVideoOutput=nil;latest=nil;active=false;firstHand=nil;latched=false;lock.unlock()
         session?.stopRunning();session=nil;device=nil;photoOutput=nil
-        lock.lock();latest=nil;active=false;firstHand=nil;latched=false;lock.unlock()
+        captureID=nil
         if let call=captureCall{captureCall=nil;call.reject("Camera stopped")}
         DispatchQueue.main.async{self.preview.session=nil;self.host?.isHidden=true}
     }
@@ -361,8 +414,10 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
     @objc func layout(_ call:CAPPluginCall){
         DispatchQueue.main.async{
             guard let web=self.bridge?.webView,let parent=web.superview,let host=self.host else{call.resolve();return}
-            let scale=web.window?.screen.scale ?? UIScreen.main.scale
-            let rect=CGRect(x:CGFloat(call.getDouble("x") ?? 0)/scale,y:CGFloat(call.getDouble("y") ?? 0)/scale,width:CGFloat(call.getDouble("width") ?? 1)/scale,height:CGFloat(call.getDouble("height") ?? 1)/scale)
+            // iOS layout is in WKWebView CSS points, not physical screen pixels.
+            let scale:CGFloat=call.getString("coordinateSpace")=="css" ? 1 : (web.window?.screen.scale ?? UIScreen.main.scale)
+            let rect=CGRect(x:CGFloat(call.getDouble("x") ?? 0)/scale,y:CGFloat(call.getDouble("y") ?? 0)/scale,width:CGFloat(call.getDouble("width") ?? 0)/scale,height:CGFloat(call.getDouble("height") ?? 0)/scale)
+            guard [rect.origin.x,rect.origin.y,rect.width,rect.height].allSatisfy({$0.isFinite}),rect.width>0,rect.height>0 else{host.isHidden=true;call.resolve();return}
             CATransaction.begin();CATransaction.setDisableActions(true)
             host.frame=web.convert(rect,to:parent);self.preview.frame=host.bounds
             host.isHidden = !(call.getBool("visible") ?? false)
@@ -414,7 +469,7 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
     }
     @objc func capture(_ call:CAPPluginCall){
         queue.async{
-            guard let output=self.photoOutput,self.session?.isRunning==true,self.captureCall==nil else{call.reject("Camera unavailable or busy");return}
+            guard let output=self.photoOutput,self.session?.isRunning==true,self.session?.isInterrupted==false,self.captureCall==nil else{call.reject("Camera unavailable or busy");return}
             let aspect=call.getDouble("aspect") ?? 1
             guard aspect.isFinite,aspect>0.05,aspect<20 else{call.reject("Invalid aspect");return}
             let mirror=call.getBool("mirror") ?? false
@@ -424,23 +479,45 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
             self.captureCall=call;self.captureAspect=aspect;self.captureMirror=mirror
             let settings=AVCapturePhotoSettings(format:[AVVideoCodecKey:AVVideoCodecType.jpeg])
             settings.photoQualityPrioritization = .balanced
+            let id=settings.uniqueID
+            self.captureID=id
             output.capturePhoto(with:settings,delegate:self)
+            self.queue.asyncAfter(deadline:.now()+15){
+                guard self.captureID==id,let pending=self.captureCall else{return}
+                self.captureID=nil;self.captureCall=nil;pending.reject("Photo capture timed out")
+            }
         }
     }
     func photoOutput(_ output:AVCapturePhotoOutput,didFinishProcessingPhoto photo:AVCapturePhoto,error:Error?){
-        let data=photo.fileDataRepresentation()
         queue.async{
-            guard let call=self.captureCall else{return}
-            self.captureCall=nil
-            guard error==nil,let data=data,let image=UIImage(data:data) else{call.reject(error?.localizedDescription ?? "Photo capture failed");return}
+            guard self.photoOutput === output,self.captureID==photo.resolvedSettings.uniqueID,let call=self.captureCall else{return}
+            self.captureCall=nil;self.captureID=nil
+            guard error==nil,let data=photo.fileDataRepresentation(),let image=UIImage(data:data) else{call.reject(error?.localizedDescription ?? "Photo capture failed");return}
             self.saveImage(image,aspect:self.captureAspect,mirror:self.captureMirror,call:call)
+        }
+    }
+    func photoOutput(_ output:AVCapturePhotoOutput,didFinishCaptureFor resolvedSettings:AVCaptureResolvedPhotoSettings,error:Error?){
+        guard let error=error else{return}
+        queue.async{
+            guard self.photoOutput === output,self.captureID==resolvedSettings.uniqueID,let call=self.captureCall else{return}
+            self.captureCall=nil;self.captureID=nil;call.reject(error.localizedDescription)
         }
     }
     private func saveImage(_ image:UIImage,aspect:Double,mirror:Bool,call:CAPPluginCall){
         let result=normalized(image,aspect:aspect,mirror:mirror)
         guard let data=result.jpegData(compressionQuality:0.92) else{call.reject("JPEG encode failed");return}
-        let url=FileManager.default.temporaryDirectory.appendingPathComponent("timestamp-capture-"+UUID().uuidString+".jpg")
-        do{try data.write(to:url,options:.atomic);ownedFiles.insert(url.absoluteString);call.resolve(["path":url.absoluteString,"width":Int(result.size.width),"height":Int(result.size.height)])}catch{call.reject(error.localizedDescription)}
+        do{
+            // Keep a durable recovery copy until the JS library confirms its transaction.
+            // A failed IndexedDB write, app termination, or interrupted bridge must not
+            // delete the only copy. Files app can access this folder via file sharing.
+            let documents=try FileManager.default.url(for:.documentDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+            let recovery=documents.appendingPathComponent("Timestamp Recovery",isDirectory:true)
+            try FileManager.default.createDirectory(at:recovery,withIntermediateDirectories:true,attributes:nil)
+            let url=recovery.appendingPathComponent("timestamp-capture-"+UUID().uuidString+".jpg")
+            try data.write(to:url,options:.atomic)
+            ownedFiles.insert(url.absoluteString)
+            call.resolve(["path":url.absoluteString,"width":Int(result.size.width),"height":Int(result.size.height)])
+        }catch{call.reject(error.localizedDescription)}
     }
     @objc func release(_ call:CAPPluginCall){queue.async{if let path=call.getString("path"),self.ownedFiles.remove(path) != nil,let url=URL(string:path){try? FileManager.default.removeItem(at:url)};call.resolve()}}
     @objc func setGestureActive(_ call:CAPPluginCall){
@@ -456,7 +533,9 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
     func captureOutput(_ output:AVCaptureOutput,didOutput sampleBuffer:CMSampleBuffer,from connection:AVCaptureConnection){
         guard let pixel=CMSampleBufferGetImageBuffer(sampleBuffer) else{return}
         let now=ProcessInfo.processInfo.systemUptime
-        lock.lock();latest=pixel;frameWidth=CVPixelBufferGetWidth(pixel);frameHeight=CVPixelBufferGetHeight(pixel)
+        lock.lock()
+        guard output === currentVideoOutput else{lock.unlock();return}
+        latest=pixel;frameWidth=CVPixelBufferGetWidth(pixel);frameHeight=CVPixelBufferGetHeight(pixel)
         let enabled=active,threshold=confidence,holdTime=hold
         lock.unlock()
         guard enabled,now-lastVision>=0.18 else{return}
@@ -485,7 +564,7 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
                 if best==nil || score>best!.0{best=(score,bounds)}
             }
             lock.lock()
-            guard active else{lock.unlock();return}
+            guard active,output === currentVideoOutput else{lock.unlock();return}
             var event:[String:Any]=["state":"ready","gesture":"None","score":0,"elapsedMs":0,"hands":observations.count]
             if let candidate=best{
                 if now-lastHand>0.65{firstHand=nil}
