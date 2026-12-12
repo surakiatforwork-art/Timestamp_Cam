@@ -22,9 +22,15 @@ export default memo(function LiveOverlay({videoRef,frameRef,settings,active}:Pro
         let stopped=false, fontsReady=false, raf=0, timer:ReturnType<typeof setTimeout>|undefined;
         let dimensionsKey='',lastTimeKey='',lastLocationKey='';
         const visible=()=>active&&!document.hidden;
-        const layout=(element:HTMLElement,rect:{x:number;y:number;w:number;h:number})=>{
-            element.style.left=rect.x+'px';element.style.top=rect.y+'px';
-            element.style.width=rect.w+'px';element.style.height=rect.h+'px';
+        const layout=(element:HTMLElement,rect:{x:number;y:number;w:number;h:number},fw:number,fh:number)=>{
+            if(Capacitor.getPlatform()==='ios'){
+                element.style.left=rect.x/fw*100+'%';element.style.top=rect.y/fh*100+'%';
+                element.style.width=rect.w/fw*100+'%';element.style.height=rect.h/fh*100+'%';
+                element.style.right='auto';element.style.bottom='auto';
+            }else{
+                element.style.left=rect.x+'px';element.style.top=rect.y+'px';
+                element.style.width=rect.w+'px';element.style.height=rect.h+'px';
+            }
         };
         const clearTimer=()=>{clearTimeout(timer);timer=undefined;};
         const draw=()=>{
@@ -33,8 +39,7 @@ export default memo(function LiveOverlay({videoRef,frameRef,settings,active}:Pro
             const rect=frame.getBoundingClientRect(),fw=rect.width,fh=rect.height;
             if(!fw||!fh)return;
             const geometry=getLiveOutputGeometry(fw,fh,settings);
-            layout(output,geometry.output);layout(source,geometry.source);
-            if(Capacitor.getPlatform()==='ios'){for(const el of [output,source]){el.style.right='auto';el.style.bottom='auto';}}
+            layout(output,geometry.output,fw,fh);layout(source,geometry.source,fw,fh);
             const native=nativeDimensions(video);const width=native.width||video.videoWidth,height=native.height||video.videoHeight;
             if(!visible()||!fontsReady||!width||!height)return;
             // Use the unzoomed frame as the stable overlay reference. Only video zooms.

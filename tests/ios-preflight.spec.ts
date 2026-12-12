@@ -1,16 +1,10 @@
-import {test,expect,chromium,webkit} from '@playwright/test';
+import {test,expect,chromium,webkit,type Page} from '@playwright/test';
 
-for(const engine of ['chromium','webkit'] as const){
-test('iOS bridge contract, camera geometry, resume and export safety '+engine,async()=>{
-    test.setTimeout(150000);
-    const browser=await (engine==='webkit'?webkit:chromium).launch();
-    try{
-        const context=await browser.newContext({viewport:{width:414,height:736},deviceScaleFactor:2,isMobile:true,hasTouch:true});
-        const page=await context.newPage(); page.on('console',msg=>{if(msg.type()==='error'||msg.text().includes('Capture')||msg.text().includes('Photo added'))console.log(engine,msg.text());}); page.on('pageerror',e=>console.log(engine,'pageerror',e.message));
-        await page.addInitScript(()=>{
+async function installIOSMock(page:Page){
+    await page.addInitScript(()=>{
             const win=window as any;
             win.CapacitorCustomPlatform={name:'ios'};
-            const qa=win.iosQA={permission:'granted',starts:0,stops:0,layouts:[],captures:[],saveAttempts:0,activeWrites:0,maxWrites:0,failSaveAt:0,releases:0,failStore:false,failedCaptures:0,savedCaptures:0};
+            const qa=win.iosQA={permission:'granted',starts:0,stops:0,snapshots:0,startIds:[] as string[],layouts:[],captures:[],saveAttempts:0,activeWrites:0,maxWrites:0,failSaveAt:0,releases:0,failStore:false,failedCaptures:0,savedCaptures:0};
             window.addEventListener('timestamp-capture-failed',()=>qa.failedCaptures++);
             window.addEventListener('timestamp-capture-saved',()=>qa.savedCaptures++);
             const add=IDBObjectStore.prototype.add;
@@ -35,7 +29,8 @@ test('iOS bridge contract, camera geometry, resume and export safety '+engine,as
                     if(plugin==='CameraCapabilities'&&method==='scan')return {schema:1,scannedAt:Date.now(),cached:false,publicIds:['rear','front'],cameras:[metadata('rear','environment'),metadata('front','user')],physical:[],warnings:[]};
                     if(plugin==='NativeCamera'){
                         if(method==='list')return {ids:['rear','front']};
-                        if(method==='start'){qa.starts++;return {width:1080,height:1440,hasTorch:true,gestureAvailable:false,zoomMax:3,exposureMin:-3,exposureMax:3,exposureStep:1/3,exposureIndex:0};}
+                        if(method==='snapshot'){qa.snapshots++;throw Error('iOS switch must not request a snapshot');}
+                        if(method==='start'){qa.starts++;qa.startIds.push(o.id);await new Promise(r=>setTimeout(r,75));return {width:1080,height:1440,hasTorch:true,gestureAvailable:false,zoomMax:3,exposureMin:-3,exposureMax:3,exposureStep:1/3,exposureIndex:0};}
                         if(method==='stop'){qa.stops++;return {};}
                         if(method==='layout'){qa.layouts.push(o);return {};}
                         if(method==='capture'){
@@ -59,6 +54,16 @@ test('iOS bridge contract, camera geometry, resume and export safety '+engine,as
                 }
             };
         });
+}
+
+for(const engine of ['chromium','webkit'] as const){
+test('iOS bridge contract, camera geometry, resume and export safety '+engine,async()=>{
+    test.setTimeout(150000);
+    const browser=await (engine==='webkit'?webkit:chromium).launch();
+    try{
+        const context=await browser.newContext({viewport:{width:414,height:736},deviceScaleFactor:2,isMobile:true,hasTouch:true});
+        const page=await context.newPage(); page.on('console',msg=>{if(msg.type()==='error'||msg.text().includes('Capture')||msg.text().includes('Photo added'))console.log(engine,msg.text());}); page.on('pageerror',e=>console.log(engine,'pageerror',e.message));
+        await installIOSMock(page);
         await page.goto('http://127.0.0.1:4187/');
         const ratios=[[720,960],[720,1280],[1280,720],[720,720],[720,1560],[700,1000]];
         let cases=0;
@@ -171,6 +176,77 @@ test('iOS bridge contract, camera geometry, resume and export safety '+engine,as
         expect(saving.maxWrites).toBe(1);
         console.log(engine+' '+cases+' geometry combinations, failed-capture retention, mock native resume, export failure isolation');
         await context.close();
+    }finally{await browser.close();}
+});
+}
+
+for(const engine of ['chromium','webkit'] as const){
+test('iOS reported alpha regressions: right-aligned stamp and camera switch '+engine,async()=>{
+    test.setTimeout(120000);
+    const browser=await (engine==='webkit'?webkit:chromium).launch();
+    try{
+        for(const dpr of [2,3]){
+            const ctx=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:dpr,isMobile:true,hasTouch:true});
+            const page=await ctx.newPage();
+            const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+            await installIOSMock(page);
+            await page.addInitScript(()=>{
+                localStorage.setItem('timestamp-settings',JSON.stringify({
+                    cameraEngine:'native',outputMode:'preset',presetSize:{w:1080,h:1440},fitMode:'cover',
+                    locationEnabled:false,showRemark:true,defaultRemark:'ทดสอบลายน้ำภาษาไทย ข้อความยาวมากที่ขอบด้านขวา 12345678901234567890',
+                    gestureRecognitionEnabled:false
+                }));
+            });
+            await page.goto('http://127.0.0.1:4187/');
+            const button=page.getByTitle('สลับกล้อง',{exact:true});
+            await expect(button).toBeEnabled();
+            for(let i=0;i<10;i++){
+                const before=await page.evaluate(()=>(window as any).iosQA.starts);
+                await button.evaluate(b=>{(b as HTMLButtonElement).click();(b as HTMLButtonElement).click();});
+                await expect.poll(()=>page.evaluate(()=>(window as any).iosQA.starts)).toBe(before+1);
+                await expect(button).toBeEnabled();
+                expect(await page.evaluate(()=>(window as any).iosQA.startIds.at(-1))).toBe(i%2===0?'front':'rear');
+            }
+            expect(await page.evaluate(()=>(window as any).iosQA.snapshots)).toBe(0);
+            for(const [width,height] of [[320,568],[414,736],[390,844],[768,1024]]){
+                await page.setViewportSize({width,height});
+                const result=await page.evaluate(async()=>{
+                    const {loadSettings}=await import('/src/lib/settings.ts');
+                    const {drawOverlayLayer}=await import('/src/lib/canvas.ts');
+                    const settings=loadSettings();
+                    const lines=['12 ธ.ค. 2026 14:21:59','ข้อความทดสอบด้านขวา 12345678901234567890'];
+                    const bounds=(c:HTMLCanvasElement)=>{
+                        const w=c.width,h=c.height,data=c.getContext('2d')!.getImageData(0,0,w,h).data;
+                        let left=w,right=-1,top=h,bottom=-1,count=0;
+                        for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;if(data[i]>180&&data[i+1]>180&&data[i+2]>180&&data[i+3]>100){left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);count++;}}
+                        return {left:left/w,right:right/w,top:top/h,bottom:bottom/h,count};
+                    };
+                    const f=document.querySelector('.viewfinder')!.getBoundingClientRect(),o=document.querySelector('.live-overlay-output')!.getBoundingClientRect();
+                    const w=settings.presetSize.w,h=settings.presetSize.h;
+                    const draw=(cw:number,ch:number,layer:'time'|'location')=>{
+                        const c=document.createElement('canvas');c.width=cw;c.height=ch;
+                        drawOverlayLayer(c.getContext('2d')!,cw,ch,w,h,cw/w,settings,lines,layer);
+                        const b=bounds(c);c.width=0;c.height=0;return b;
+                    };
+                    const r=Math.min(o.width/w,o.height/h)*Math.min(devicePixelRatio,2);
+                    const reduced=[Math.max(1,Math.round(w*r)),Math.max(1,Math.round(h*r))];
+                    return {delta:Math.max(Math.abs(f.x-o.x),Math.abs(f.y-o.y),Math.abs(f.width-o.width),Math.abs(f.height-o.height)),
+                        checks:(['time','location'] as const).map(layer=>({frame:layer==='time'?settings.timeFrame:settings.locationFrame,full:draw(w,h,layer),small:draw(reduced[0],reduced[1],layer)}))};
+                });
+                expect(result.delta).toBeLessThan(1);
+                for(const {frame,full,small} of result.checks){
+                    for(const b of [full,small]){
+                        expect(b.count).toBeGreaterThan(0);
+                        expect(b.right).toBeLessThanOrEqual(frame.x+frame.width);
+                        expect(b.left).toBeGreaterThanOrEqual(frame.x-.015);
+                        expect(b.bottom).toBeLessThanOrEqual(frame.y+frame.height+.015);
+                    }
+                    for(const k of ['left','right','top','bottom'] as const)expect(Math.abs(full[k]-small[k])).toBeLessThan(.025);
+                }
+            }
+            expect(errors).toEqual([]);
+            await ctx.close();
+        }
     }finally{await browser.close();}
 });
 }

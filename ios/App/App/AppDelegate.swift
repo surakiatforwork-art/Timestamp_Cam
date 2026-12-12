@@ -345,28 +345,42 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
                 guard let d=timestampDevices().first(where:{$0.uniqueID==id}) else{call.reject("Camera unavailable");return}
                 do {
                     let session=AVCaptureSession()
-                    session.beginConfiguration()
-                    session.sessionPreset = .photo
-                    let input=try AVCaptureDeviceInput(device:d)
-                    guard session.canAddInput(input) else {throw NSError(domain:"Timestamp",code:1)}
-                    session.addInput(input)
                     let photo=AVCapturePhotoOutput(),video=AVCaptureVideoDataOutput()
-                    video.alwaysDiscardsLateVideoFrames=true
-                    video.videoSettings=[kCVPixelBufferPixelFormatTypeKey as String:kCVPixelFormatType_32BGRA]
-                    video.setSampleBufferDelegate(self,queue:self.frames)
-                    guard session.canAddOutput(photo),session.canAddOutput(video) else{throw NSError(domain:"Timestamp",code:2)}
-                    session.addOutput(photo);session.addOutput(video)
-                    for connection in [photo.connection(with:.video),video.connection(with:.video)].compactMap({$0}){
-                        if connection.isVideoOrientationSupported {connection.videoOrientation = .portrait}
-                        if connection.isVideoMirroringSupported{connection.automaticallyAdjustsVideoMirroring=false;connection.isVideoMirrored=false}
-                    }
-                    session.commitConfiguration()
+                    // Evaluate each output after adding the previous one: some cameras
+                    // cannot support all outputs in a given configuration.
+                    try {
+                        session.beginConfiguration()
+                        defer{session.commitConfiguration()}
+                        let input=try AVCaptureDeviceInput(device:d)
+                        guard session.canAddInput(input) else{throw NSError(domain:"Timestamp",code:1)}
+                        session.addInput(input)
+                        if session.canSetSessionPreset(.photo){session.sessionPreset = .photo}
+                        guard session.canAddOutput(photo) else{throw NSError(domain:"Timestamp",code:2)}
+                        session.addOutput(photo)
+                        guard session.canAddOutput(video) else{throw NSError(domain:"Timestamp",code:3)}
+                        session.addOutput(video)
+                        video.alwaysDiscardsLateVideoFrames=true
+                        // Bi-planar YUV uses much less memory than BGRA on older iPhones.
+                        let formats=video.availableVideoPixelFormatTypes
+                        if let format=[kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,kCVPixelFormatType_32BGRA].first(where:{formats.contains($0)}){
+                            video.videoSettings=[kCVPixelBufferPixelFormatTypeKey as String:format]
+                        }
+                        video.setSampleBufferDelegate(self,queue:self.frames)
+                        for connection in [photo.connection(with:.video),video.connection(with:.video)].compactMap({$0}){
+                            if connection.isVideoOrientationSupported{connection.videoOrientation = .portrait}
+                            if connection.isVideoMirroringSupported{connection.automaticallyAdjustsVideoMirroring=false;connection.isVideoMirrored=false}
+                        }
+                    }()
                     self.session=session;self.device=d;self.photoOutput=photo
-                    try d.lockForConfiguration();d.videoZoomFactor=max(1,min(CGFloat(call.getDouble("zoom") ?? 1),d.activeFormat.videoMaxZoomFactor));d.unlockForConfiguration()
+                    try self.applyZoom(d,requested:call.getDouble("zoom") ?? 1)
                     let size=CMVideoFormatDescriptionGetDimensions(d.activeFormat.formatDescription)
                     self.lock.lock();self.currentVideoOutput=video;self.latest=nil;self.frameWidth=Int(min(size.width,size.height));self.frameHeight=Int(max(size.width,size.height));self.lock.unlock()
-                    DispatchQueue.main.async{
-                        guard let web=self.bridge?.webView,let parent=web.superview else{call.reject("Preview host unavailable");self.queue.async{self.stopSession()};return}
+                    // Attach the preview before startRunning; teardown and attachment
+                    // are ordered on the same camera queue. No delayed main-queue
+                    // block from the previous lens may reattach an old session.
+                    let attached=DispatchQueue.main.sync { () -> Bool in
+                        guard UIApplication.shared.applicationState != .background,
+                              let web=self.bridge?.webView,let parent=web.superview else{return false}
                         let host=self.host ?? UIView(frame:.zero)
                         host.backgroundColor = .black;host.isUserInteractionEnabled=false;host.clipsToBounds=true
                         if host.superview==nil{parent.insertSubview(host,belowSubview:web)}
@@ -377,12 +391,11 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
                             if c.isVideoMirroringSupported{c.automaticallyAdjustsVideoMirroring=false;c.isVideoMirrored=d.position == .front}
                         }
                         web.isOpaque=false;web.backgroundColor = .clear;web.scrollView.backgroundColor = .clear
-                        self.queue.async{
-                            guard self.session === session else{call.reject("Camera superseded");return}
-                            session.startRunning()
-                            self.finishStarting(session,device:d,call:call,deadline:ProcessInfo.processInfo.systemUptime+2.0)
-                        }
+                        return true
                     }
+                    guard attached else{self.stopSession();call.reject("Preview host unavailable");return}
+                    session.startRunning()
+                    self.finishStarting(session,device:d,call:call,deadline:ProcessInfo.processInfo.systemUptime+2.0)
                 } catch {self.stopSession();call.reject(error.localizedDescription)}
             }
         }
@@ -404,11 +417,16 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
         }
     }
     private func stopSession(){
-        lock.lock();currentVideoOutput=nil;latest=nil;active=false;firstHand=nil;latched=false;lock.unlock()
-        session?.stopRunning();session=nil;device=nil;photoOutput=nil
+        lock.lock();let video=currentVideoOutput;currentVideoOutput=nil;latest=nil;active=false;firstHand=nil;latched=false;lock.unlock()
+        video?.setSampleBufferDelegate(nil,queue:nil)
+        session?.stopRunning()
+        // All pending frames belong to the stopped session. Drain before creating
+        // another session so two camera buffers do not compete for memory.
+        frames.sync{}
+        session=nil;device=nil;photoOutput=nil
         captureID=nil
         if let call=captureCall{captureCall=nil;call.reject("Camera stopped")}
-        DispatchQueue.main.async{self.preview.session=nil;self.host?.isHidden=true}
+        DispatchQueue.main.sync{self.preview.session=nil;self.host?.isHidden=true}
     }
     @objc func stop(_ call:CAPPluginCall){queue.async{self.stopSession();call.resolve()}}
     @objc func layout(_ call:CAPPluginCall){
@@ -420,7 +438,7 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
             guard [rect.origin.x,rect.origin.y,rect.width,rect.height].allSatisfy({$0.isFinite}),rect.width>0,rect.height>0 else{host.isHidden=true;call.resolve();return}
             CATransaction.begin();CATransaction.setDisableActions(true)
             host.frame=web.convert(rect,to:parent);self.preview.frame=host.bounds
-            host.isHidden = !(call.getBool("visible") ?? false)
+            host.isHidden = self.preview.session == nil || !(call.getBool("visible") ?? false)
             CATransaction.commit();call.resolve()
         }
     }
@@ -437,7 +455,14 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
             }
         }
     }
-    @objc func setZoom(_ call:CAPPluginCall){queue.async{guard let d=self.device else{call.reject("Camera unavailable");return};do{try d.lockForConfiguration();d.videoZoomFactor=max(1,min(CGFloat(call.getDouble("zoom") ?? 1),d.activeFormat.videoMaxZoomFactor));d.unlockForConfiguration();call.resolve()}catch{call.reject(error.localizedDescription)}}}
+    private func applyZoom(_ device:AVCaptureDevice,requested:Double)throws{
+        try device.lockForConfiguration();defer{device.unlockForConfiguration()}
+        let lower=device.minAvailableVideoZoomFactor
+        let upper=max(lower,min(3,device.maxAvailableVideoZoomFactor))
+        let value=requested.isFinite ? CGFloat(requested) : 1
+        device.videoZoomFactor=max(lower,min(upper,value))
+    }
+    @objc func setZoom(_ call:CAPPluginCall){queue.async{guard let d=self.device else{call.reject("Camera unavailable");return};do{try self.applyZoom(d,requested:call.getDouble("zoom") ?? 1);call.resolve()}catch{call.reject(error.localizedDescription)}}}
     @objc func setTorch(_ call:CAPPluginCall){queue.async{guard let d=self.device,d.hasTorch else{call.reject("Torch unavailable");return};do{try d.lockForConfiguration();defer{d.unlockForConfiguration()};let mode:AVCaptureDevice.TorchMode=(call.getBool("on") ?? false) ? .on:.off;guard d.isTorchModeSupported(mode) else{call.reject("Torch unavailable");return};d.torchMode=mode;call.resolve()}catch{call.reject(error.localizedDescription)}}}
     @objc func setExposure(_ call:CAPPluginCall){queue.async{guard let d=self.device else{call.reject("Camera unavailable");return};do{try d.lockForConfiguration();let bias=max(d.minExposureTargetBias,min(d.maxExposureTargetBias,Float(call.getInt("index") ?? 0)/3));d.setExposureTargetBias(bias,completionHandler:nil);d.unlockForConfiguration();call.resolve(["index":Int((bias*3).rounded())])}catch{call.reject(error.localizedDescription)}}}
     private func frameImage()->UIImage?{
@@ -476,9 +501,10 @@ class TimestampCamera:CAPPlugin,CAPBridgedPlugin,AVCaptureVideoDataOutputSampleB
             if call.getBool("instant")==true,let image=self.frameImage(){
                 self.saveImage(image,aspect:aspect,mirror:mirror,call:call);return
             }
+            guard output.availablePhotoCodecTypes.contains(.jpeg) else{call.reject("JPEG capture unavailable");return}
             self.captureCall=call;self.captureAspect=aspect;self.captureMirror=mirror
             let settings=AVCapturePhotoSettings(format:[AVVideoCodecKey:AVVideoCodecType.jpeg])
-            settings.photoQualityPrioritization = .balanced
+            settings.photoQualityPrioritization=output.maxPhotoQualityPrioritization.rawValue >= AVCapturePhotoOutput.QualityPrioritization.balanced.rawValue ? .balanced : .speed
             let id=settings.uniqueID
             self.captureID=id
             output.capturePhoto(with:settings,delegate:self)

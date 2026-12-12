@@ -4,6 +4,7 @@ import { useRef, useEffect, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
 import { log } from '../lib/logger';
 import { Camera } from '@capacitor/camera';
+import { Capacitor } from '@capacitor/core';
 import { cameraFacing, listCameraInputs, resolveRememberedCamera } from '../lib/cameraInputs';
 import { invalidateCapabilities, refreshCapabilities, currentCameraInventory, enrichCameraInputs, widestInput } from '../lib/cameraCapabilities';
 
@@ -19,7 +20,8 @@ async function prepareTransition(video:HTMLVideoElement|null,native:boolean){
     video.dataset.switching='true';
     let dataUrl:string|undefined;
     if(native){
-        try{dataUrl=(await cameraDeadline(nativeCamera.snapshot(),450)).dataUrl;}catch{}
+        // On iOS a switch must not allocate another full-resolution camera image.
+        if(Capacitor.getPlatform()!=='ios'){try{dataUrl=(await cameraDeadline(nativeCamera.snapshot(),450)).dataUrl;}catch{}}
     }else if(video.videoWidth&&video.videoHeight){
         try{
             const canvas=document.createElement('canvas'),scale=Math.min(1,480/Math.max(video.videoWidth,video.videoHeight));
@@ -336,7 +338,7 @@ export function useCamera(controller = false) {
 
     // Switch facing mode
     const switchCamera = useCallback(async () => {
-        if(switchingSelection||cameraStatus!=='ready')return;
+        if(switchingSelection||cameraStatus!=='ready'||videoRef.current?.dataset.switching==='true')return;
         switchingSelection=true;
         try{await prepareTransition(videoRef.current,native);
         const newMode = facingMode === 'environment' ? 'user' : 'environment';
@@ -347,7 +349,7 @@ export function useCamera(controller = false) {
 
     const selectCamera = useCallback(async (id: string) => {
         const device = state.cameraDevices.find(d => d.id === id);
-        if (!device || device.facing !== facingMode || id===state.activeCameraId || switchingSelection || cameraStatus!=='ready') return;
+        if (!device || device.facing !== facingMode || id===state.activeCameraId || switchingSelection || cameraStatus!=='ready' || videoRef.current?.dataset.switching==='true') return;
         switchingSelection=true;
         try{await prepareTransition(videoRef.current,native);
         dispatch({ type: 'SET_CAMERA_SELECTION', payload: { id, label:device.sourceLabel??'', facing: device.facing ?? facingMode } });
