@@ -31,15 +31,15 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Payload/App.app/Info.plist
           /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' Payload/App.app/Info.plist
           file Payload/App.app/App
-          ditto -c -k --keepParent Payload Timestamp_Cam_iOS_v0.1.0_alpha_unsigned.ipa
-          unzip -t Timestamp_Cam_iOS_v0.1.0_alpha_unsigned.ipa | tail -n 1
-          shasum -a 256 Timestamp_Cam_iOS_v0.1.0_alpha_unsigned.ipa
+          ditto -c -k --keepParent Payload Timestamp_Cam_iOS_v0.1.1_alpha_unsigned.ipa
+          unzip -t Timestamp_Cam_iOS_v0.1.1_alpha_unsigned.ipa | tail -n 1
+          shasum -a 256 Timestamp_Cam_iOS_v0.1.1_alpha_unsigned.ipa
       - name: Upload IPA
-        if: github.ref == 'refs/heads/feature/ios'
         uses: actions/upload-artifact@v4
         with:
           name: Timestamp-Cam-iOS-Alpha
-          path: Timestamp_Cam_iOS_v0.1.0_alpha_unsigned.ipa
+          path: Timestamp_Cam_iOS_v0.1.1_alpha_unsigned.ipa
+          if-no-files-found: error
           retention-days: 7
       - name: Build logs
         if: always()
